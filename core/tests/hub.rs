@@ -176,3 +176,43 @@ async fn a_status_hook_is_answered_at_once_with_nothing() {
     task.await.unwrap();
     assert_eq!(hub.lock().unwrap().sessions().next().unwrap().live.kind, Live::Working);
 }
+
+#[test]
+fn the_entrypoint_counts_even_when_the_apps_list_lacks_the_session() {
+    // An MSIX install writes its list where PerchWin may only see an old one: the entrypoint still says it is the app's.
+    let dir = tempfile::tempdir().unwrap();
+    let mut hub = Hub::new(vec![app_list(dir.path(), "someone-else")]);
+    let mut r = req("PermissionRequest", bash("s1"));
+    r.entrypoint = Some("claude-desktop".into());
+    assert!(matches!(hub.on_request(&r, 1), Decision::Hold { .. }));
+    r.entrypoint = Some("cli".into());
+    assert!(matches!(hub.on_request(&r, 2), Decision::Respond(_)));
+}
+
+#[test]
+fn every_hook_is_noted_in_the_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut hub = Hub::new(vec![]);
+    hub.log = Some(dir.path().join("logs").join("perchwin.log"));
+    hub.on_request(&req("Stop", json!({"session_id": "abcdef123456"})), 1);
+    let log = std::fs::read_to_string(dir.path().join("logs").join("perchwin.log")).unwrap();
+    assert!(log.contains("claude Stop session=abcdef12 entrypoint=- app-lists=0 in-app-list=false held=false"), "{log}");
+}
+
+#[test]
+fn the_msix_packages_copy_of_the_list_is_found() {
+    use perchwin_core::desktop::{index_all, roots_in};
+    let home = tempfile::tempdir().unwrap();
+    let roaming = home.path().join("AppData").join("Roaming");
+    let local = home.path().join("AppData").join("Local");
+    let pkg = local.join("Packages").join("Claude_pzs8sxrjxfjjc").join("LocalCache").join("Roaming");
+    let list = pkg.join("Claude").join("claude-code-sessions").join("acct").join("org");
+    std::fs::create_dir_all(&list).unwrap();
+    std::fs::create_dir_all(local.join("Packages").join("SomethingElse_123")).unwrap();
+    std::fs::write(list.join("local_x.json.tmp"), json!({"sessionId": "local_x", "cliSessionId": "cli-x", "title": "From MSIX"}).to_string()).unwrap();
+
+    let roots = roots_in(Some(&roaming), Some(&local), Some(home.path()));
+    assert_eq!(roots[0], pkg.join("Claude").join("claude-code-sessions"));
+    assert_eq!(roots[1], roaming.join("Claude").join("claude-code-sessions"));
+    assert_eq!(index_all(&roots)["cli-x"].title.as_deref(), Some("From MSIX"));
+}

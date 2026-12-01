@@ -34,6 +34,14 @@ pub fn uninstall_hooks() -> Result<(), String> {
     install::uninstall(&settings).map_err(|e| e.to_string())
 }
 
+/// Where PerchWin notes every hook it hears: `%LOCALAPPDATA%\PerchWin\perchwin.log`.
+fn log_path() -> Option<std::path::PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(|l| std::path::PathBuf::from(l).join("PerchWin"))
+        .or_else(|| desktop::home_dir().map(|h| h.join(".config").join("perchwin")))
+        .map(|d| d.join("perchwin.log"))
+}
+
 fn hooks_installed() -> bool {
     install::claude_settings().map(|s| install::is_installed(&s)).unwrap_or(false)
 }
@@ -189,8 +197,9 @@ async fn listen(hub: Arc<Mutex<Hub>>, changed: Changed) {
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show sessions\tCtrl+Alt+P", true, None::<&str>)?;
     let live = CheckMenuItem::with_id(app, "live", "Live status for Claude Code", true, hooks_installed(), None::<&str>)?;
+    let log = MenuItem::with_id(app, "log", "Open log", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit PerchWin", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &live, &PredefinedMenuItem::separator(app)?, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &live, &PredefinedMenuItem::separator(app)?, &log, &quit])?;
     let live_item = live.clone();
     let mut tray = TrayIconBuilder::with_id("main").tooltip("PerchWin").menu(&menu).on_menu_event(move |app, e| match e.id().as_ref() {
         "show" => toggle_list(app),
@@ -200,6 +209,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 eprintln!("PerchWin: {err}");
             }
             let _ = live_item.set_checked(hooks_installed());
+        }
+        "log" => {
+            if let Some(p) = log_path() {
+                let _ = tauri_plugin_opener::open_path(p, None::<&str>);
+            }
         }
         "quit" => app.exit(0),
         _ => {}
@@ -212,7 +226,15 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 pub fn run() {
-    let hub = Arc::new(Mutex::new(Hub::new(desktop::default_roots())));
+    let mut first = Hub::new(desktop::default_roots());
+    first.log = log_path();
+    first.note(&format!(
+        "PerchWin {} started. Live status {}. The Claude app's session lists:\n{}",
+        env!("CARGO_PKG_VERSION"),
+        if hooks_installed() { "on" } else { "off" },
+        first.describe_roots()
+    ));
+    let hub = Arc::new(Mutex::new(first));
     let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyP);
     tauri::Builder::default()
         // A second launch (say, from the Start menu) opens the list in the one already running.

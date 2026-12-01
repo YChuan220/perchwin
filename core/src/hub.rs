@@ -67,23 +67,52 @@ pub struct Hub {
     pub list_open: bool,
     desktop_roots: Vec<PathBuf>,
     next_id: u64,
+    /// A file every hook is noted in, so a problem on someone's PC can be read rather than guessed.
+    pub log: Option<PathBuf>,
+}
+
+/// The first 8 characters of an id: enough to tell sessions apart in the log.
+fn short(id: &str) -> String {
+    id.chars().take(8).collect()
 }
 
 impl Hub {
     pub fn new(desktop_roots: Vec<PathBuf>) -> Hub {
-        Hub { sessions: HashMap::new(), held: HashMap::new(), alerts: HashMap::new(), list_open: false, desktop_roots, next_id: 0 }
+        Hub { sessions: HashMap::new(), held: HashMap::new(), alerts: HashMap::new(), list_open: false, desktop_roots, next_id: 0, log: None }
+    }
+
+    /// Adds a line to the log, starting it over once it passes 512 KB.
+    pub fn note(&self, line: &str) {
+        use std::io::Write;
+        let Some(path) = &self.log else { return };
+        if std::fs::metadata(path).map(|m| m.len() > 512 * 1024).unwrap_or(false) {
+            let _ = std::fs::rename(path, path.with_extension("old.log"));
+        }
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(f, "{} {}", crate::now_ms(), line);
+        }
     }
 
     pub fn sessions(&self) -> impl Iterator<Item = &Session> {
         self.sessions.values()
     }
 
-    /// What the Claude app knows of a session, and whether its list could be read at all.
-    fn desktop_entry(&self, session_id: &str) -> (bool, Option<Entry>) {
-        match desktop::existing_root(&self.desktop_roots) {
-            Some(root) => (true, desktop::index(&root).remove(session_id)),
-            None => (false, None),
-        }
+    /// What the Claude app knows of a session, and how many of its lists could be read.
+    fn desktop_entry(&self, session_id: &str) -> (usize, Option<Entry>) {
+        let roots = desktop::existing_roots(&self.desktop_roots);
+        (roots.len(), desktop::index_all(&roots).remove(session_id))
+    }
+
+    /// Where PerchWin looks for the Claude app's sessions, and which of those places exist. For the log.
+    pub fn describe_roots(&self) -> String {
+        self.desktop_roots
+            .iter()
+            .map(|r| format!("{} {}", if r.is_dir() { "[found]  " } else { "[missing]" }, r.display()))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// Whether the card can answer this request with what it can draw today: allow or deny, or one question with
@@ -107,13 +136,14 @@ impl Hub {
         let Some(mut event) = HookEvent::parse(&req.agent, &req.event, req.body.as_bytes(), &request_id, now, req.pid) else {
             return Decision::Respond(vec![]);
         };
-        let (root_known, entry) = self.desktop_entry(&event.session_id);
+        let (lists, entry) = self.desktop_entry(&event.session_id);
 
         // Only the Claude app runs this hook alongside its own prompt. Anywhere else (a terminal, `claude -p`) the prompt
         // waits for the hook, so holding it would freeze the session: those are answered at once, with no decision.
-        // When the app's list cannot be found (its place on Windows is not confirmed yet), the entrypoint the hook saw
-        // stands in for it.
-        let in_app = entry.is_some() || (!root_known && req.entrypoint.as_deref() == Some("claude-desktop"));
+        // The app's list says which sessions are its own; the entrypoint Claude Code runs with says so too, and covers a
+        // list PerchWin cannot see (an MSIX install keeps it out of sight) or has not been written yet.
+        let by_entrypoint = req.entrypoint.as_deref() == Some("claude-desktop");
+        let in_app = entry.is_some() || by_entrypoint;
 
         let mut decision = Decision::Respond(vec![]);
         if let EventKind::Asks(ask) = &mut event.kind {
@@ -126,6 +156,17 @@ impl Hub {
                 ask.answerable = false;
             }
         }
+
+        self.note(&format!(
+            "{} {} session={} entrypoint={} app-lists={} in-app-list={} held={}",
+            req.agent,
+            req.event,
+            short(&event.session_id),
+            req.entrypoint.as_deref().unwrap_or("-"),
+            lists,
+            entry.is_some(),
+            matches!(decision, Decision::Hold { .. }),
+        ));
 
         let prev = self.sessions.remove(&event.session_id);
         let live = LiveStatus::apply(&event, prev.as_ref().map(|s| s.live.clone()));
