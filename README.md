@@ -1,0 +1,68 @@
+# PerchWin
+
+**See when Claude Code needs you, answer it from the top of your screen, and jump back.**
+An unofficial Windows port of [Perch](https://github.com/asafofer/perch), the macOS notch app by Asaf Ofer.
+
+> Early: v0.1 is the first working slice. Not affiliated with Perch or Anthropic.
+
+## What it does today
+
+- **Live status.** Claude Code tells PerchWin the moment a session starts working, finishes, fails or asks for permission.
+- **Answer from the card.** When a Claude app (Code tab) session asks to run a command or asks you a question, a card drops
+  from the top of the screen with **Allow / Deny** or the choices. The app's own prompt stays up too; whichever you answer first wins.
+- **Jump back.** One click opens the session in the Claude app, or its folder in VS Code for a terminal session.
+- **All sessions.** <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd> (or the tray icon) lists every session PerchWin has heard from.
+
+PerchWin never takes the keyboard, and a terminal session's prompt is never held: there, the card only tells you, and you
+answer where it is asked.
+
+## Install
+
+1. Download `PerchWin_x.y.z_x64-setup.exe` from the latest build (Actions → build → Artifacts) and run it.
+2. Right-click the tray icon and turn on **Live status for Claude Code**. This adds PerchWin's hook entries to
+   `%USERPROFILE%\.claude\settings.json` (your file is backed up once as `settings.json.before-perchwin`). Turning it off
+   removes only PerchWin's entries.
+3. Start a **local** session in the Claude app's Code tab. Cloud sessions run elsewhere, so their hooks cannot reach your PC.
+
+PerchWin uses no tokens: it only listens to hooks and reads files on your PC. It never calls a model.
+
+## How it works
+
+```mermaid
+flowchart LR
+  A["Claude Code hook<br>perchwin.exe hook claude Stop"] -- "named pipe<br>\\.\pipe\perchwin-USER" --> B["perchwin-core<br>hub: status, held requests"]
+  B -- snapshot JSON --> C["Card (WebView2)<br>ui/"]
+  C -- "allow / deny / open" --> B
+  B -- "answer" --> A
+```
+
+- `core/` is pure Rust with no Windows APIs: hook events, what an agent asks, live status, the hub that decides what is
+  held and shown, and the hook installer. Its modules mirror Perch's `PerchCore` so fixes upstream are easy to carry over.
+  `cargo test -p perchwin-core` runs on any OS.
+- `app/` is the Tauri 2 shell: the panel (no taskbar button, never activated), the tray, the shortcut and the pipe server.
+  The same `perchwin.exe` is also the hook: run as `perchwin.exe hook <agent> <event>`, it forwards stdin to the pipe and
+  prints the answer. No shell script, curl or Git Bash needed.
+- `ui/` is plain HTML, CSS and JS. Open `ui/index.html?s=ask` (or `question`, `done`, `list`) in a browser to see every
+  state with sample data.
+
+## Build from source
+
+Needs Windows 10/11, [Rust](https://rustup.rs), the Visual Studio C++ Build Tools and WebView2 (built into Windows 11).
+
+```powershell
+cargo test -p perchwin-core
+cargo install tauri-cli --version "^2" --locked
+cd app
+cargo tauri dev      # run it
+cargo tauri build    # the installer, in target\release\bundle\nsis
+```
+
+## Not yet
+
+From Perch, still to come: the "where was I" card after a break, replies, the list of sessions from transcripts (not just
+hooks), Codex / OpenCode / Cursor, keyboard answers, and multi-question cards. See `core/src/lib.rs` for how the code maps to Perch's.
+
+## License
+
+MIT. PerchWin ports code and design from [Perch](https://github.com/asafofer/perch) (MIT, © Asaf Ofer and Perch
+contributors); its notice is kept in [LICENSE](LICENSE).

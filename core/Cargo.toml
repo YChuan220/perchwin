@@ -1,0 +1,15 @@
+[package]
+name = "perchwin-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PerchWin's logic: hook events, what an agent asks, live status, the hook installer. No UI, no Windows APIs, fully tested."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+regex = "1"
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,22 @@
+[package]
+name = "perchwin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "See when Claude Code needs you, answer it from the top of your screen, and jump back. A Windows port of Perch."
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+perchwin-core = { path = "../core" }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-opener = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
