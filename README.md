@@ -1,6 +1,6 @@
 # PerchWin
 
-**See when Claude Code needs you, answer it from the top of your screen, and jump back.**
+**See when Claude Code needs you, answer it right where your notifications appear, and jump back.**
 An unofficial Windows port of [Perch](https://github.com/asafofer/perch), the macOS notch app by Asaf Ofer.
 
 > Early: v0.1 is the first working slice. Not affiliated with Perch or Anthropic.
@@ -8,8 +8,8 @@ An unofficial Windows port of [Perch](https://github.com/asafofer/perch), the ma
 ## What it does today
 
 - **Live status.** Claude Code tells PerchWin the moment a session starts working, finishes, fails or asks for permission.
-- **Answer from the card.** When a Claude app (Code tab) session asks to run a command or asks you a question, a card drops
-  from the top of the screen with **Allow / Deny** or the choices. The app's own prompt stays up too; whichever you answer first wins.
+- **Answer from the card.** When a Claude app (Code tab) session asks to run a command or asks you a question, a card slides
+  in beside the taskbar's right end, where Windows shows notifications (below the taskbar when it is at the top), with **Allow / Deny** or the choices. The app's own prompt stays up too; whichever you answer first wins.
 - **Jump back.** One click opens the session in the Claude app, or its folder in VS Code for a terminal session.
 - **All sessions.** <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd> (or the tray icon) lists every session PerchWin has heard from.
 

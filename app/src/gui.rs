@@ -5,17 +5,18 @@ use perchwin_core::desktop;
 use perchwin_core::hub::{AnswerError, Hub, Mode, OpenTarget};
 use perchwin_core::install;
 use perchwin_core::now_ms;
+use perchwin_core::place;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 /// The panel's width. Its height follows the card (the page reports it).
 const WIDTH: f64 = 400.0;
-/// Space between the top of the screen and the card.
-const TOP_GAP: f64 = 10.0;
+/// Space between the card and the taskbar and screen edge, as Windows leaves around its notifications.
+const MARGIN: f64 = 12.0;
 
 struct AppState {
     hub: Arc<Mutex<Hub>>,
@@ -58,18 +59,22 @@ fn push(app: &AppHandle) {
     if snap.mode == Mode::Hidden {
         let _ = w.hide();
     } else {
-        place(&w);
+        place(&w, None);
         platform::show_quietly(&w);
     }
 }
 
-/// Top centre of the main display.
-fn place(w: &WebviewWindow) {
+/// Beside the taskbar's right end on the main display, where Windows shows notifications. `size` is the panel's
+/// size when it has just been asked to change (the window may not report it yet).
+fn place(w: &WebviewWindow, size: Option<PhysicalSize<u32>>) {
     let Ok(Some(m)) = w.primary_monitor() else { return };
-    let scale = m.scale_factor();
-    let Ok(size) = w.outer_size() else { return };
-    let x = m.position().x + (m.size().width as i32 - size.width as i32) / 2;
-    let y = m.position().y + (TOP_GAP * scale) as i32;
+    let Some(size) = size.or_else(|| w.outer_size().ok()) else { return };
+    let rect = |x: i32, y: i32, wd: u32, ht: u32| place::Rect { x, y, w: wd as i32, h: ht as i32 };
+    let screen = rect(m.position().x, m.position().y, m.size().width, m.size().height);
+    let wa = m.work_area();
+    let work = rect(wa.position.x, wa.position.y, wa.size.width, wa.size.height);
+    let margin = (MARGIN * m.scale_factor()).round() as i32;
+    let (x, y) = place::corner(screen, work, size.width as i32, size.height as i32, margin);
     let _ = w.set_position(PhysicalPosition::new(x, y));
 }
 
@@ -131,8 +136,10 @@ fn close_list(app: AppHandle, state: State<AppState>) {
 #[tauri::command]
 fn resize(app: AppHandle, height: f64) {
     let Some(w) = panel(&app) else { return };
-    let _ = w.set_size(LogicalSize::new(WIDTH, height.clamp(40.0, 600.0)));
-    place(&w);
+    let logical = LogicalSize::new(WIDTH, height.clamp(40.0, 600.0));
+    let _ = w.set_size(logical);
+    let scale = w.scale_factor().unwrap_or(1.0);
+    place(&w, Some(logical.to_physical(scale)));
 }
 
 // The pipe.

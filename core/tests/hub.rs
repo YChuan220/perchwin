@@ -212,7 +212,30 @@ fn the_msix_packages_copy_of_the_list_is_found() {
     std::fs::write(list.join("local_x.json.tmp"), json!({"sessionId": "local_x", "cliSessionId": "cli-x", "title": "From MSIX"}).to_string()).unwrap();
 
     let roots = roots_in(Some(&roaming), Some(&local), Some(home.path()));
-    assert_eq!(roots[0], pkg.join("Claude").join("claude-code-sessions"));
-    assert_eq!(roots[1], roaming.join("Claude").join("claude-code-sessions"));
+    assert!(roots.contains(&pkg.join("Claude").join("claude-code-sessions")));
+    assert!(roots.contains(&roaming.join("Claude").join("claude-code-sessions")));
     assert_eq!(index_all(&roots)["cli-x"].title.as_deref(), Some("From MSIX"));
+}
+
+#[test]
+fn the_list_is_found_where_newer_versions_keep_it() {
+    // Newer versions keep their data in Local, which an MSIX install redirects to LocalCache\Local; some name the folder
+    // differently (Claude-3p). Both are found.
+    use perchwin_core::desktop::{existing_roots, index_all, roots_in};
+    let home = tempfile::tempdir().unwrap();
+    let roaming = home.path().join("AppData").join("Roaming");
+    let local = home.path().join("AppData").join("Local");
+    std::fs::create_dir_all(roaming.join("Claude")).unwrap(); // the old, empty folder
+    let msix_local = local.join("Packages").join("Claude_pzs8sxrjxfjjc").join("LocalCache").join("Local");
+    let a = msix_local.join("Claude").join("claude-code-sessions").join("acct").join("org");
+    let b = local.join("Claude-3p").join("claude-code-sessions").join("acct").join("org");
+    for (dir, cli) in [(&a, "cli-a"), (&b, "cli-b")] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("local_1.json"), json!({"sessionId": "local_1", "cliSessionId": cli}).to_string()).unwrap();
+    }
+    let roots = roots_in(Some(&roaming), Some(&local), Some(home.path()));
+    let found = existing_roots(&roots);
+    assert_eq!(found.len(), 2, "{found:?}");
+    let index = index_all(&found);
+    assert!(index.contains_key("cli-a") && index.contains_key("cli-b"));
 }

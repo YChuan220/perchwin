@@ -39,10 +39,11 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  animation: drop 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: slide 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-@keyframes drop { from { transform: translateY(-8px); opacity: 0; } to { transform: none; opacity: 1; } }
+/* In from the right, like a Windows notification. */
+@keyframes slide { from { transform: translateX(28px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .card { animation: none; } }
 
 .head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 2px 6px; }

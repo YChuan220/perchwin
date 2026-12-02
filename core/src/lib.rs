@@ -14,6 +14,7 @@
 //! | `install`   | `HookServer.swift` (`HookInstaller`)   |
 //! | `wire`, `server` | `HookServer.swift` (`HookServer`) |
 //! | `hub`       | parts of `NotchController.swift`       |
+//! | `place`     | `NotchPanel.swift` (where the panel sits: the notch there, the taskbar corner here) |
 
 pub mod agent;
 pub mod ask;
@@ -22,6 +23,7 @@ pub mod event;
 pub mod hub;
 pub mod install;
 pub mod live;
+pub mod place;
 pub mod recap;
 pub mod server;
 pub mod wire;

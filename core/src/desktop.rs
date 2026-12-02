@@ -27,27 +27,46 @@ pub fn default_roots() -> Vec<PathBuf> {
 }
 
 /// The candidate folders, given the user's Roaming and Local app data folders and home folder.
+///
+/// The app has moved its data over time (Roaming to Local), and an MSIX install redirects both into the package's
+/// `LocalCache\Roaming` and `LocalCache\Local`. So every `Claude*` folder in each of those places is a candidate.
 pub fn roots_in(appdata: Option<&Path>, localappdata: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf> {
-    let sessions = |base: &Path| base.join("Claude").join("claude-code-sessions");
-    let mut roots = vec![];
-    // The MSIX package's redirected copy of %APPDATA% (Claude_pzs8sxrjxfjjc, or whatever its publisher id is).
+    let mut bases: Vec<PathBuf> = vec![];
     if let Some(local) = localappdata {
-        if let Ok(read) = std::fs::read_dir(local.join("Packages")) {
-            let mut pkgs: Vec<PathBuf> = read
-                .flatten()
-                .filter(|e| e.file_name().to_string_lossy().starts_with("Claude_"))
-                .map(|e| sessions(&e.path().join("LocalCache").join("Roaming")))
-                .collect();
-            pkgs.sort();
-            roots.extend(pkgs);
+        for pkg in children(&local.join("Packages"), "claude_") {
+            bases.push(pkg.join("LocalCache").join("Local"));
+            bases.push(pkg.join("LocalCache").join("Roaming"));
         }
     }
-    roots.extend(appdata.map(sessions));
-    roots.extend(localappdata.map(sessions));
+    bases.extend(localappdata.map(Path::to_path_buf));
+    bases.extend(appdata.map(Path::to_path_buf));
+    let mut roots: Vec<PathBuf> = vec![];
+    for base in bases {
+        // Claude, Claude-3p, AnthropicClaude...: the app's data folder under whichever name this version uses.
+        let mut apps = children(&base, "claude");
+        apps.extend(children(&base, "anthropicclaude"));
+        if apps.is_empty() {
+            apps.push(base.join("Claude"));
+        }
+        roots.extend(apps.into_iter().map(|a| a.join("claude-code-sessions")));
+    }
     if let Some(home) = home {
         roots.push(home.join("Library/Application Support/Claude/claude-code-sessions"));
     }
+    roots.dedup();
     roots
+}
+
+/// Folders in `dir` whose names start with `prefix` (ignoring case), sorted.
+fn children(dir: &Path, prefix: &str) -> Vec<PathBuf> {
+    let Ok(read) = std::fs::read_dir(dir) else { return vec![] };
+    let mut out: Vec<PathBuf> = read
+        .flatten()
+        .filter(|e| e.path().is_dir() && e.file_name().to_string_lossy().to_lowercase().starts_with(prefix))
+        .map(|e| e.path())
+        .collect();
+    out.sort();
+    out
 }
 
 pub fn home_dir() -> Option<PathBuf> {
