@@ -239,3 +239,99 @@ fn the_list_is_found_where_newer_versions_keep_it() {
     let index = index_all(&found);
     assert!(index.contains_key("cli-a") && index.contains_key("cli-b"));
 }
+
+#[test]
+fn an_app_session_known_only_by_its_entrypoint_jumps_back_to_the_app() {
+    // What a PC with the app installed from the Microsoft Store looks like: no list anywhere PerchWin can read.
+    let mut hub = Hub::new(vec![PathBuf::from("/nowhere/at/all")]);
+    let mut r = req("UserPromptSubmit", json!({"session_id": "s1", "cwd": r"C:\Users\felix\perch-test"}));
+    r.entrypoint = Some("claude-desktop".into());
+    hub.on_request(&r, 1);
+    // Later hooks of the same session keep it the app's, even if one came without the entrypoint.
+    hub.on_request(&req("Stop", json!({"session_id": "s1"})), 2);
+    let item = &hub.snapshot(2).items[0];
+    assert!(item.in_app && item.can_open);
+    assert_eq!(hub.open_target("s1"), Some(OpenTarget::Link("claude://".into())));
+}
+
+// Coming back from a break.
+
+const MIN: u64 = 60_000;
+
+fn stop(session: &str, msg: &str) -> Request {
+    req("Stop", json!({"session_id": session, "cwd": format!("/work/{session}"), "last_assistant_message": msg}))
+}
+
+#[test]
+fn what_finished_while_you_were_away_greets_you() {
+    let mut hub = Hub::new(vec![]);
+    let t0 = 1_000 * MIN;
+    hub.on_request(&stop("seen", "Done before you left."), t0); // you were here: seen
+    hub.set_away(true);
+    hub.on_request(&stop("site", "**Shipped** the hero."), t0 + 12 * MIN);
+    assert!(hub.came_back(Some(t0 + 2 * MIN), t0 + 40 * MIN));
+
+    let snap = hub.snapshot(t0 + 40 * MIN);
+    assert_eq!(snap.mode, Mode::Welcome);
+    assert_eq!(snap.heading.as_deref(), Some("While you were away"));
+    assert_eq!(snap.note.as_deref(), Some("Away for 38m"));
+    let first = &snap.items[0];
+    assert_eq!(first.title, "site");
+    assert!(first.fresh);
+    assert_eq!(first.line.as_deref(), Some("Finished 10m after you left"));
+    assert_eq!(first.outcome.as_deref(), Some("Shipped the hero."));
+    // What you saw before the break is there too, but not as news.
+    assert!(!snap.items[1].fresh);
+
+    hub.close_welcome(t0 + 41 * MIN);
+    assert_eq!(hub.snapshot(t0 + 41 * MIN).mode, Mode::Hidden);
+    // Nothing new since: the next break brings no card.
+    hub.set_away(true);
+    assert!(!hub.came_back(Some(t0 + 50 * MIN), t0 + 80 * MIN));
+}
+
+#[test]
+fn nothing_new_means_no_card() {
+    let mut hub = Hub::new(vec![]);
+    hub.on_request(&stop("a", "Done."), 10 * MIN); // finished while you were here
+    hub.on_request(&req("UserPromptSubmit", json!({"session_id": "b"})), 11 * MIN); // still working
+    hub.set_away(true);
+    assert!(!hub.came_back(Some(12 * MIN), 40 * MIN));
+    assert_eq!(hub.snapshot(40 * MIN).mode, Mode::Hidden);
+}
+
+#[test]
+fn a_request_waiting_on_you_comes_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut hub = Hub::new(vec![app_list(dir.path(), "asking")]);
+    hub.set_away(true);
+    hub.on_request(&stop("done", "Finished the docs."), 20 * MIN);
+    let Decision::Hold { .. } = hub.on_request(&req("PermissionRequest", bash("asking")), 15 * MIN) else { panic!() };
+    assert!(hub.came_back(Some(10 * MIN), 50 * MIN));
+    let snap = hub.snapshot(50 * MIN);
+    assert_eq!(snap.items[0].session_id, "asking");
+    assert_eq!(snap.items[0].line.as_deref(), Some("Waiting on you for 35m"));
+    assert!(snap.items[0].ask.as_ref().unwrap().answerable, "answer it right on the welcome card");
+}
+
+#[test]
+fn where_was_i_opens_without_a_break() {
+    let mut hub = Hub::new(vec![]);
+    hub.on_request(&stop("a", "Done."), 10 * MIN);
+    hub.open_welcome();
+    let snap = hub.snapshot(15 * MIN);
+    assert_eq!(snap.mode, Mode::Welcome);
+    assert_eq!(snap.heading.as_deref(), Some("Where you left off"));
+    assert_eq!(snap.note, None);
+    assert_eq!(snap.items[0].line.as_deref(), Some("5m ago"));
+}
+
+#[test]
+fn yesterdays_news_is_history() {
+    let mut hub = Hub::new(vec![]);
+    hub.set_away(true);
+    hub.on_request(&stop("old", "Done long ago."), 0);
+    // Back two days later, from a break that began yesterday: the old finish is not news.
+    let now = 2 * 1440 * MIN;
+    assert!(!hub.came_back(Some(now - 60 * MIN), now));
+}

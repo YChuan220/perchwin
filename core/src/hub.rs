@@ -2,6 +2,7 @@
 //! The page only draws the snapshot it gets and reports what you chose, as in Perch.
 
 use crate::agent::Agent;
+use crate::away;
 use crate::ask::{Ask, AskKind};
 use crate::desktop::{self, Entry};
 use crate::event::{HookEvent, Kind as EventKind};
@@ -25,10 +26,14 @@ pub struct Session {
     pub agent: String,
     pub title: Option<String>,
     pub cwd: Option<String>,
-    /// The Claude app's id for it, when the app runs it.
+    /// The Claude app's id for it, when its list could be read.
     pub desktop_id: Option<String>,
+    /// The Claude app runs it: its list says so, or Claude Code said it was started by the app.
+    pub in_app: bool,
     pub live: LiveStatus,
     pub pid: Option<u32>,
+    /// When you last saw it: answered it, opened it, put its card away, or it spoke up while you were at the PC.
+    pub seen_at: Millis,
 }
 
 /// What to do with a hook's connection.
@@ -69,6 +74,20 @@ pub struct Hub {
     next_id: u64,
     /// A file every hook is noted in, so a problem on someone's PC can be read rather than guessed.
     pub log: Option<PathBuf>,
+    /// You are on a break right now (the app tells the hub).
+    away: bool,
+    /// When your last break began.
+    last_left: Option<Millis>,
+    /// The welcome card is open: what happened while you were away.
+    welcome: Option<Welcome>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Welcome {
+    /// When the break began; `None` when you opened it yourself without a break before.
+    away_since: Option<Millis>,
+    /// Opened from the tray ("Where was I"), not by coming back.
+    manual: bool,
 }
 
 /// The first 8 characters of an id: enough to tell sessions apart in the log.
@@ -78,7 +97,7 @@ fn short(id: &str) -> String {
 
 impl Hub {
     pub fn new(desktop_roots: Vec<PathBuf>) -> Hub {
-        Hub { sessions: HashMap::new(), held: HashMap::new(), alerts: HashMap::new(), list_open: false, desktop_roots, next_id: 0, log: None }
+        Hub { sessions: HashMap::new(), held: HashMap::new(), alerts: HashMap::new(), list_open: false, desktop_roots, next_id: 0, log: None, away: false, last_left: None, welcome: None }
     }
 
     /// Adds a line to the log, starting it over once it passes 512 KB.
@@ -175,13 +194,20 @@ impl Hub {
             agent: event.agent.clone(),
             title: entry.as_ref().and_then(|e| e.title.clone()).or_else(|| prev.as_ref().and_then(|s| s.title.clone())),
             cwd: event.cwd.clone().or_else(|| entry.as_ref().and_then(|e| e.cwd.clone())).or_else(|| prev.as_ref().and_then(|s| s.cwd.clone())),
+            in_app: in_app || prev.as_ref().map(|s| s.in_app).unwrap_or(false),
             desktop_id: entry.map(|e| e.id).or_else(|| prev.as_ref().and_then(|s| s.desktop_id.clone())),
             pid: event.pid.or_else(|| prev.as_ref().and_then(|s| s.pid)),
+            seen_at: prev.as_ref().map(|s| s.seen_at).unwrap_or(0),
             live,
         };
+        let mut session = session;
         match session.live.kind {
             LiveKind::Finished | LiveKind::Failed => {
                 self.alerts.insert(session.id.clone(), now + ALERT_MS);
+                // It slid in while you were at the PC: you saw it, so it is not news when you come back from a break.
+                if !self.away {
+                    session.seen_at = now;
+                }
             }
             _ => {
                 self.alerts.remove(&session.id);
@@ -230,6 +256,7 @@ impl Hub {
         let sent = self.held.remove(ask_id).map(|tx| tx.send(body).is_ok()).unwrap_or(false);
         if let Some(s) = self.sessions.get_mut(&session_id) {
             s.live.settle(ask_id, now);
+            s.seen_at = now;
         }
         if sent { Ok(()) } else { Err(AnswerError::TooLate) }
     }
@@ -244,6 +271,76 @@ impl Hub {
 
     pub fn dismiss(&mut self, session_id: &str) {
         self.alerts.remove(session_id);
+        self.mark_seen(session_id, crate::now_ms());
+    }
+
+    pub fn mark_seen(&mut self, session_id: &str, now: Millis) {
+        if let Some(s) = self.sessions.get_mut(session_id) {
+            s.seen_at = now;
+        }
+    }
+
+    // Coming back from a break.
+
+    /// The app says whether you are on a break.
+    pub fn set_away(&mut self, away: bool) {
+        self.away = away;
+    }
+
+    /// Changed since you last saw it, and recent enough to matter: finished, stopped, or waiting on you.
+    fn is_news(&self, s: &Session, since: Millis) -> bool {
+        s.live.kind != LiveKind::Working && s.live.at > s.seen_at && s.live.at >= since
+    }
+
+    /// You came back from a break that began at `left`. Opens the welcome card if anything changed meanwhile that you
+    /// have not seen; true when it opened.
+    pub fn came_back(&mut self, left: Option<Millis>, now: Millis) -> bool {
+        self.away = false;
+        self.last_left = left.or(self.last_left);
+        let since = away::news_since(now, self.last_left);
+        if !self.sessions.values().any(|s| self.is_news(s, since)) {
+            return false;
+        }
+        self.welcome = Some(Welcome { away_since: left, manual: false });
+        self.list_open = false;
+        true
+    }
+
+    /// "Where was I": the welcome card on request, news or not.
+    pub fn open_welcome(&mut self) {
+        self.welcome = Some(Welcome { away_since: self.last_left, manual: true });
+        self.list_open = false;
+    }
+
+    pub fn welcome_open(&self) -> bool {
+        self.welcome.is_some()
+    }
+
+    /// The welcome card goes away; what it showed has been seen.
+    pub fn close_welcome(&mut self, now: Millis) {
+        if self.welcome.take().is_none() {
+            return;
+        }
+        let shown: Vec<String> = self.welcome_sessions(now).iter().map(|s| s.id.clone()).collect();
+        for id in shown {
+            self.mark_seen(&id, now);
+        }
+    }
+
+    /// The sessions on the welcome card: everything that moved since news starts, what needs you first, then what you
+    /// have not seen, then the newest.
+    fn welcome_sessions(&self, now: Millis) -> Vec<&Session> {
+        let since = away::news_since(now, self.last_left);
+        let mut list: Vec<&Session> =
+            self.sessions.values().filter(|s| s.live.at >= since || s.live.kind == LiveKind::Asking).collect();
+        list.sort_by(|a, b| {
+            (b.live.kind == LiveKind::Asking)
+                .cmp(&(a.live.kind == LiveKind::Asking))
+                .then(self.is_news(b, since).cmp(&self.is_news(a, since)))
+                .then(b.live.at.cmp(&a.live.at))
+        });
+        list.truncate(8);
+        list
     }
 
     /// Drops alerts whose time is up. True when the card changes.
@@ -258,10 +355,30 @@ impl Hub {
         if let Some(id) = &s.desktop_id {
             return Some(OpenTarget::Link(desktop::open_link(id)));
         }
+        // The app runs it, but its list is out of sight: bring the app forward, where the session is in its sidebar.
+        if s.in_app {
+            return Some(OpenTarget::Link(desktop::APP_LINK.into()));
+        }
         s.cwd.clone().map(OpenTarget::Folder)
     }
 
     pub fn snapshot(&self, now: Millis) -> Snapshot {
+        if let Some(w) = self.welcome {
+            let since = away::news_since(now, self.last_left);
+            let items = self
+                .welcome_sessions(now)
+                .into_iter()
+                .map(|s| {
+                    let mut item = self.item(s);
+                    item.line = Some(away::line(s.live.kind, s.live.at, now, w.away_since, self.is_news(s, since)));
+                    item.fresh = self.is_news(s, since);
+                    item
+                })
+                .collect();
+            let heading = if w.manual { "Where you left off" } else { "While you were away" };
+            let note = w.away_since.filter(|_| !w.manual).map(|l| format!("Away for {}", away::span(l, now)));
+            return Snapshot { mode: Mode::Welcome, heading: Some(heading.into()), note, items };
+        }
         let shown = |s: &Session| s.live.kind == LiveKind::Asking || self.alerts.get(&s.id).map(|u| *u > now).unwrap_or(false);
         let mut items: Vec<&Session> = if self.list_open {
             self.sessions.values().collect()
@@ -280,7 +397,8 @@ impl Hub {
         } else {
             Mode::Alert
         };
-        Snapshot { mode, items: items.into_iter().map(|s| self.item(s)).collect() }
+        let heading = (mode == Mode::List).then(|| "Sessions".to_string());
+        Snapshot { mode, heading, note: None, items: items.into_iter().map(|s| self.item(s)).collect() }
     }
 
     fn item(&self, s: &Session) -> Item {
@@ -302,8 +420,10 @@ impl Hub {
             text,
             outcome: if s.live.kind == LiveKind::Finished { recap::outcome(s.live.outcome.as_deref()) } else { None },
             at: s.live.at,
-            in_app: s.desktop_id.is_some(),
-            can_open: s.desktop_id.is_some() || s.cwd.is_some(),
+            line: None,
+            fresh: false,
+            in_app: s.in_app,
+            can_open: s.in_app || s.cwd.is_some(),
             ask: ask.map(|a| AskView {
                 id: a.id.clone(),
                 kind: a.kind,
@@ -325,6 +445,8 @@ pub enum Mode {
     Alert,
     /// You opened the list.
     List,
+    /// You came back from a break, or asked where you were.
+    Welcome,
 }
 
 /// What the page draws. It never decides anything.
@@ -332,6 +454,10 @@ pub enum Mode {
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub mode: Mode,
+    /// The card's heading, for the list and the welcome card.
+    pub heading: Option<String>,
+    /// A line beside the heading: how long you were away.
+    pub note: Option<String>,
     pub items: Vec<Item>,
 }
 
@@ -345,6 +471,10 @@ pub struct Item {
     pub text: String,
     pub outcome: Option<String>,
     pub at: Millis,
+    /// On the welcome card: what happened, measured against when you left ("Finished 12m after you left").
+    pub line: Option<String>,
+    /// On the welcome card: changed since you last saw it.
+    pub fresh: bool,
     pub in_app: bool,
     pub can_open: bool,
     pub ask: Option<AskView>,

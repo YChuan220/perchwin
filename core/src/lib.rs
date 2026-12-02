@@ -5,6 +5,7 @@
 //!
 //! | here        | Perch                                  |
 //! |-------------|----------------------------------------|
+//! | `away`      | `ActivityMonitor.swift`, `WhileAway` (Transcript.swift) |
 //! | `recap`     | `Transcript.swift` (`Recap.clip`, ...) |
 //! | `agent`     | `Agent.swift`                          |
 //! | `ask`       | `LiveStatus.swift` (`Ask`)             |
@@ -17,6 +18,7 @@
 //! | `place`     | `NotchPanel.swift` (where the panel sits: the notch there, the taskbar corner here) |
 
 pub mod agent;
+pub mod away;
 pub mod ask;
 pub mod desktop;
 pub mod event;

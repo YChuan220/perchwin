@@ -58,20 +58,23 @@
     call('open_session', { sessionId: item.sessionId }).catch(function (e) { toast(String(e)); });
   }
 
-  function row(item, inList) {
-    var r = el('section', 'item' + (inList && item.canOpen ? ' link' : ''));
+  function row(item, mode) {
+    var inList = mode === 'list';
+    var welcome = mode === 'welcome';
+    var r = el('section', 'item' + (inList && item.canOpen ? ' link' : '') + (welcome && !item.fresh ? ' old' : ''));
     var top = el('div', 'top');
     top.appendChild(el('span', 'ring ' + item.status));
     top.appendChild(el('span', 'title', item.title));
-    top.appendChild(el('span', 'age', ago(item.at)));
-    if (!inList && item.status !== 'asking') {
+    if (!welcome) top.appendChild(el('span', 'age', ago(item.at)));
+    if (!inList && !welcome && item.status !== 'asking') {
       var x = el('button', 'x', '×');
       x.title = 'Dismiss';
       x.addEventListener('click', function (ev) { ev.stopPropagation(); call('dismiss', { sessionId: item.sessionId }); });
       top.appendChild(x);
     }
     r.appendChild(top);
-    r.appendChild(el('div', 'text ' + item.status, item.text));
+    if (welcome && item.line) r.appendChild(el('div', 'text ' + (item.fresh || item.status === 'asking' ? item.status : ''), item.line));
+    else r.appendChild(el('div', 'text ' + item.status, item.text));
 
     var ask = item.ask;
     if (ask && ask.subject) {
@@ -90,7 +93,8 @@
         acts.appendChild(button('Deny', '', null, function (b) { answer(ask, 'deny', b); }));
         acts.appendChild(button('Allow', 'primary', null, function (b) { answer(ask, 'allow', b); }));
       } else if (item.canOpen) {
-        acts.appendChild(button(ask ? (item.inApp ? 'Answer in Claude' : 'Answer in VS Code') : 'Jump back', ask ? 'primary' : '', null, function () { open(item); }));
+        var label = ask ? (item.inApp ? 'Answer in Claude' : 'Answer in VS Code') : (welcome ? 'Pick up' : 'Jump back');
+        acts.appendChild(button(label, ask || (welcome && item.fresh) ? 'primary' : '', null, function () { open(item); }));
       }
       if (acts.childNodes.length) r.appendChild(acts);
     } else if (item.canOpen) {
@@ -103,20 +107,28 @@
     card.textContent = '';
     if (snap.mode === 'hidden') { card.hidden = true; return; }
     card.hidden = false;
-    var inList = snap.mode === 'list';
-    if (inList) {
+    if (snap.mode === 'list' || snap.mode === 'welcome') {
       var head = el('div', 'head');
-      head.appendChild(el('h1', null, 'Sessions'));
-      var x = el('button', 'x', '×');
-      x.title = 'Close (Ctrl+Alt+P)';
-      x.addEventListener('click', function () { call('close_list'); });
-      head.appendChild(x);
+      var h = el('div', 'heading');
+      h.appendChild(el('h1', null, snap.heading || 'Sessions'));
+      if (snap.note) h.appendChild(el('span', 'note', snap.note));
+      head.appendChild(h);
+      if (snap.mode === 'welcome') {
+        head.appendChild(button('Not now', '', null, function () { call('close_list'); }));
+      } else {
+        var x = el('button', 'x', '×');
+        x.title = 'Close (Ctrl+Alt+P)';
+        x.addEventListener('click', function () { call('close_list'); });
+        head.appendChild(x);
+      }
       card.appendChild(head);
       if (!snap.items.length) {
-        card.appendChild(el('div', 'empty', 'Nothing yet. Sessions show up here once Claude Code runs with live status on.'));
+        card.appendChild(el('div', 'empty', snap.mode === 'welcome'
+          ? 'Nothing happened in your sessions in the last day.'
+          : 'Nothing yet. Sessions show up here once Claude Code runs with live status on.'));
       }
     }
-    snap.items.forEach(function (item) { card.appendChild(row(item, inList)); });
+    snap.items.forEach(function (item) { card.appendChild(row(item, snap.mode)); });
     requestAnimationFrame(function () {
       call('resize', { height: Math.ceil(card.getBoundingClientRect().height) + 4 });
     });
@@ -136,7 +148,11 @@
         ask: { id: 'r2', kind: 'question', title: 'Claude asked you something', subject: 'Which database should the API use?', answerable: true, options: ['Postgres', 'SQLite'] } }] },
       done: { mode: 'alert', items: [{ sessionId: 'c', title: 'portfolio', folder: 'portfolio', status: 'finished', text: 'Claude finished', outcome: 'The page transitions now run at 60 fps on the home page.', at: now - 5000, inApp: false, canOpen: true }] },
     };
-    samples.list = { mode: 'list', items: samples.ask.items.concat(samples.done.items, [{ sessionId: 'd', title: 'Notes app', status: 'working', text: 'Claude Code is working', at: now - 400000, inApp: true, canOpen: true }]) };
+    samples.welcome = { mode: 'welcome', heading: 'While you were away', note: 'Away for 42m', items: [
+      Object.assign({}, samples.question.items[0], { line: 'Waiting on you for 18m', fresh: true }),
+      Object.assign({}, samples.done.items[0], { line: 'Finished 9m after you left', fresh: true }),
+      { sessionId: 'e', title: 'Notes app', status: 'finished', text: 'Claude finished', outcome: 'Added the export button.', line: '2h ago', fresh: false, at: now - 7200000, inApp: true, canOpen: true }] };
+    samples.list = { mode: 'list', heading: 'Sessions', items: samples.ask.items.concat(samples.done.items, [{ sessionId: 'd', title: 'Notes app', status: 'working', text: 'Claude Code is working', at: now - 400000, inApp: true, canOpen: true }]) };
     var pick = (location.search.match(/s=(\w+)/) || [])[1] || 'ask';
     document.body.style.background = '#3b4a6b';
     document.body.style.padding = '12px';

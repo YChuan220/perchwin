@@ -11,6 +11,10 @@ An unofficial Windows port of [Perch](https://github.com/asafofer/perch), the ma
 - **Answer from the card.** When a Claude app (Code tab) session asks to run a command or asks you a question, a card slides
   in beside the taskbar's right end, where Windows shows notifications (below the taskbar when it is at the top), with **Allow / Deny** or the choices. The app's own prompt stays up too; whichever you answer first wins.
 - **Jump back.** One click opens the session in the Claude app, or its folder in VS Code for a terminal session.
+- **While you were away.** Step away for a while (10 min by default) and, when you are back, one card says what each
+  session did meanwhile: what finished and when, what is still waiting on you (answer it right there), with Pick up to
+  go back. It waits while you present or play full screen. Change or turn it off from the tray (Welcome back after),
+  or open it any time with **Where was I**.
 - **All sessions.** <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd> (or the tray icon) lists every session PerchWin has heard from.
 
 PerchWin never takes the keyboard, and a terminal session's prompt is never held: there, the card only tells you, and you
@@ -18,7 +22,9 @@ answer where it is asked.
 
 ## Install
 
-1. Download `PerchWin_x.y.z_x64-setup.exe` from the latest build (Actions → build → Artifacts) and run it.
+1. Download `PerchWin_x.y.z_x64-setup.exe` from the [latest release](../../releases/latest) and run it. It installs for
+   you only, with no admin rights. The installer is not code-signed yet, so Windows may say "Windows protected your
+   PC": choose More info → Run anyway.
 2. Right-click the tray icon and turn on **Live status for Claude Code**. This adds PerchWin's hook entries to
    `%USERPROFILE%\.claude\settings.json` (your file is backed up once as `settings.json.before-perchwin`). Turning it off
    removes only PerchWin's entries.
@@ -45,6 +51,17 @@ flowchart LR
 - `ui/` is plain HTML, CSS and JS. Open `ui/index.html?s=ask` (or `question`, `done`, `list`) in a browser to see every
   state with sample data.
 
+## Release a new version
+
+Set the version in `Cargo.toml` and `app/tauri.conf.json`, commit, then push a tag with the same number:
+
+```powershell
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+GitHub Actions builds the installer and publishes it as a release. A tag that does not match the version stops the build.
+
 ## Build from source
 
 Needs Windows 10/11, [Rust](https://rustup.rs), the Visual Studio C++ Build Tools and WebView2 (built into Windows 11).
@@ -59,7 +76,7 @@ cargo tauri build    # the installer, in target\release\bundle\nsis
 
 ## Not yet
 
-From Perch, still to come: the "where was I" card after a break, replies, the list of sessions from transcripts (not just
+From Perch, still to come: replies, the list of sessions from transcripts (not just
 hooks), Codex / OpenCode / Cursor, keyboard answers, and multi-question cards. See `core/src/lib.rs` for how the code maps to Perch's.
 
 ## License

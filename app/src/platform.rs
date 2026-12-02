@@ -37,6 +37,34 @@ mod imp {
         }
     }
 
+    /// How long since your last key press or mouse move, in milliseconds. Needs no permission.
+    pub fn idle_ms() -> u64 {
+        use windows_sys::Win32::System::SystemInformation::GetTickCount;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+        let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        unsafe {
+            if GetLastInputInfo(&mut info) == 0 {
+                return 0;
+            }
+            // Both are 32-bit tick counts that wrap every 49 days; the difference survives the wrap.
+            GetTickCount().wrapping_sub(info.dwTime) as u64
+        }
+    }
+
+    /// A presentation, a full-screen game or video, or Focus assist's "busy": not the moment to speak up.
+    pub fn quiet() -> bool {
+        use windows_sys::Win32::UI::Shell::{
+            SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+        };
+        let mut state = 0;
+        unsafe {
+            if SHQueryUserNotificationState(&mut state) != 0 {
+                return false;
+            }
+        }
+        matches!(state, QUNS_BUSY | QUNS_PRESENTATION_MODE | QUNS_RUNNING_D3D_FULL_SCREEN)
+    }
+
     pub fn open_in_vscode(folder: &str) -> bool {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -55,6 +83,12 @@ mod imp {
     pub fn open_in_vscode(folder: &str) -> bool {
         std::process::Command::new("code").arg(folder).spawn().is_ok()
     }
+    pub fn idle_ms() -> u64 {
+        0
+    }
+    pub fn quiet() -> bool {
+        false
+    }
 }
 
 pub fn make_panel(w: &WebviewWindow) {
@@ -65,4 +99,10 @@ pub fn show_quietly(w: &WebviewWindow) {
 }
 pub fn open_in_vscode(folder: &str) -> bool {
     imp::open_in_vscode(folder)
+}
+pub fn idle_ms() -> u64 {
+    imp::idle_ms()
+}
+pub fn quiet() -> bool {
+    imp::quiet()
 }

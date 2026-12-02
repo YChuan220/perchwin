@@ -1,6 +1,8 @@
-//! The app: the panel at the top of the screen, the tray icon, the shortcut, and the pipe the hooks talk to.
+//! The app: the card beside the taskbar, the tray icon, the shortcut, the pipe the hooks talk to, and noticing when you
+//! come back from a break.
 
 use crate::platform;
+use perchwin_core::away::{self, AwayTracker};
 use perchwin_core::desktop;
 use perchwin_core::hub::{AnswerError, Hub, Mode, OpenTarget};
 use perchwin_core::install;
@@ -8,7 +10,8 @@ use perchwin_core::now_ms;
 use perchwin_core::place;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use serde::{Deserialize, Serialize};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
@@ -20,6 +23,39 @@ const MARGIN: f64 = 12.0;
 
 struct AppState {
     hub: Arc<Mutex<Hub>>,
+    away: Arc<Mutex<AwayTracker>>,
+}
+
+/// What you set from the tray, kept in `%LOCALAPPDATA%\PerchWin\settings.json`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Prefs {
+    /// How long a break is before the welcome card greets you; 0 turns it off.
+    welcome_minutes: u32,
+}
+
+impl Default for Prefs {
+    fn default() -> Prefs {
+        Prefs { welcome_minutes: 10 }
+    }
+}
+
+fn prefs_path() -> Option<std::path::PathBuf> {
+    log_path().and_then(|p| p.parent().map(|d| d.join("settings.json")))
+}
+
+fn load_prefs() -> Prefs {
+    prefs_path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn save_prefs(p: &Prefs) {
+    let Some(path) = prefs_path() else { return };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(p) {
+        let _ = std::fs::write(path, text);
+    }
 }
 
 type Changed = Arc<dyn Fn() + Send + Sync>;
@@ -82,8 +118,17 @@ fn toggle_list(app: &AppHandle) {
     {
         let state = app.state::<AppState>();
         let mut hub = state.hub.lock().unwrap();
-        hub.list_open = !hub.list_open;
+        if hub.welcome_open() {
+            hub.close_welcome(now_ms());
+        } else {
+            hub.list_open = !hub.list_open;
+        }
     }
+    push(app);
+}
+
+fn where_was_i(app: &AppHandle) {
+    app.state::<AppState>().hub.lock().unwrap().open_welcome();
     push(app);
 }
 
@@ -111,6 +156,7 @@ fn open_session(app: AppHandle, state: State<AppState>, session_id: String) -> R
         let mut hub = state.hub.lock().unwrap();
         hub.dismiss(&session_id);
         hub.list_open = false;
+        hub.close_welcome(now_ms());
         hub.open_target(&session_id)
     };
     push(&app);
@@ -129,7 +175,10 @@ fn dismiss(app: AppHandle, state: State<AppState>, session_id: String) {
 
 #[tauri::command]
 fn close_list(app: AppHandle, state: State<AppState>) {
-    state.hub.lock().unwrap().list_open = false;
+    let mut hub = state.hub.lock().unwrap();
+    hub.list_open = false;
+    hub.close_welcome(now_ms());
+    drop(hub);
     push(&app);
 }
 
@@ -204,12 +253,40 @@ async fn listen(hub: Arc<Mutex<Hub>>, changed: Changed) {
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show sessions\tCtrl+Alt+P", true, None::<&str>)?;
     let live = CheckMenuItem::with_id(app, "live", "Live status for Claude Code", true, hooks_installed(), None::<&str>)?;
+    let where_ = MenuItem::with_id(app, "where", "Where was I", true, None::<&str>)?;
+    let minutes = load_prefs().welcome_minutes;
+    let label = |m: u32| match m {
+        0 => "Off".to_string(),
+        60 => "1 hour".to_string(),
+        m => format!("{m} min"),
+    };
+    let choices: Vec<CheckMenuItem<tauri::Wry>> = away::WELCOME_CHOICES
+        .iter()
+        .map(|m| CheckMenuItem::with_id(app, format!("welcome-{m}"), label(*m), true, *m == minutes, None::<&str>))
+        .collect::<tauri::Result<_>>()?;
+    let welcome = {
+        let refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
+            choices.iter().map(|c| c as &dyn tauri::menu::IsMenuItem<tauri::Wry>).collect();
+        Submenu::with_items(app, "Welcome back after", true, &refs)?
+    };
     let log = MenuItem::with_id(app, "log", "Open log", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit PerchWin", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &live, &PredefinedMenuItem::separator(app)?, &log, &quit])?;
+    let menu = Menu::with_items(
+        app,
+        &[&show, &where_, &PredefinedMenuItem::separator(app)?, &live, &welcome, &PredefinedMenuItem::separator(app)?, &log, &quit],
+    )?;
     let live_item = live.clone();
     let mut tray = TrayIconBuilder::with_id("main").tooltip("PerchWin").menu(&menu).on_menu_event(move |app, e| match e.id().as_ref() {
         "show" => toggle_list(app),
+        "where" => where_was_i(app),
+        id if id.starts_with("welcome-") => {
+            let Ok(m) = id["welcome-".len()..].parse::<u32>() else { return };
+            for (c, choice) in choices.iter().zip(away::WELCOME_CHOICES) {
+                let _ = c.set_checked(choice == m);
+            }
+            app.state::<AppState>().away.lock().unwrap().threshold = away::minutes(m);
+            save_prefs(&Prefs { welcome_minutes: m });
+        }
         "live" => {
             let r = if hooks_installed() { uninstall_hooks() } else { install_hooks() };
             if let Err(err) = r {
@@ -242,6 +319,7 @@ pub fn run() {
         first.describe_roots()
     ));
     let hub = Arc::new(Mutex::new(first));
+    let tracker = Arc::new(Mutex::new(AwayTracker::new(away::minutes(load_prefs().welcome_minutes))));
     let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyP);
     tauri::Builder::default()
         // A second launch (say, from the Start menu) opens the list in the one already running.
@@ -256,7 +334,7 @@ pub fn run() {
                 })
                 .build(),
         )
-        .manage(AppState { hub: hub.clone() })
+        .manage(AppState { hub: hub.clone(), away: tracker.clone() })
         .invoke_handler(tauri::generate_handler![ready, answer, open_session, dismiss, close_list, resize])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -280,6 +358,36 @@ pub fn run() {
                 })
             };
             tauri::async_runtime::spawn(listen(hub.clone(), changed.clone()));
+            // Coming back from a break: a look at the idle counter every two seconds. The card waits while you present
+            // or play full screen, and greets you once that is over.
+            let (hub_a, tracker_a, changed_a) = (hub.clone(), tracker.clone(), changed.clone());
+            tauri::async_runtime::spawn(async move {
+                let mut pending: Option<Option<u64>> = None;
+                loop {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    let now = now_ms();
+                    let (back, away_now) = {
+                        let mut t = tracker_a.lock().unwrap();
+                        (t.tick(now, platform::idle_ms()), t.is_away())
+                    };
+                    hub_a.lock().unwrap().set_away(away_now);
+                    if let Some(left) = back {
+                        pending = Some(Some(left));
+                    }
+                    if pending.is_some() && !away_now && !platform::quiet() {
+                        let left = pending.take().flatten();
+                        let opened = {
+                            let mut h = hub_a.lock().unwrap();
+                            let opened = h.came_back(left, now);
+                            h.note(&format!("back from a break that began {} ago; welcome card {}", away::span(left.unwrap_or(now), now), if opened { "opened" } else { "not needed" }));
+                            opened
+                        };
+                        if opened {
+                            changed_a();
+                        }
+                    }
+                }
+            });
             // A finished session shows for a few seconds, then goes.
             let ticking = hub.clone();
             tauri::async_runtime::spawn(async move {

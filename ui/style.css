@@ -47,7 +47,11 @@ html, body {
 @media (prefers-reduced-motion: reduce) { .card { animation: none; } }
 
 .head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 2px 6px; }
-.head h1 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+.head h1 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text); }
+.heading { display: flex; align-items: baseline; gap: 8px; }
+.note { color: var(--faint); font-size: 12px; }
+.item.old { background: none; }
+.item.old .title { color: var(--muted); }
 
 .item {
   border-radius: 12px;

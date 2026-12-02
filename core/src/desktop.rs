@@ -125,6 +125,9 @@ fn read_entry(path: &Path) -> Option<(String, Entry)> {
     Some((cli, Entry { id, title: s("title"), cwd: s("cwd"), archived }))
 }
 
+/// The link that brings the Claude app forward, for a session whose id PerchWin does not know.
+pub const APP_LINK: &str = "claude://";
+
 /// The link that opens a session in the Claude app.
 pub fn open_link(desktop_id: &str) -> String {
     let id = if desktop_id.starts_with("local_") { desktop_id.to_string() } else { format!("local_{desktop_id}") };
