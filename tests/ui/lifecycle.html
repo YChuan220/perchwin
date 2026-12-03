@@ -326,6 +326,41 @@
         await settleHidden();
         return res;
       }],
+      ['F12 Always allow shows the rule and where it goes before you press it, then sends "always"', async function () {
+        var offer = item('aa');
+        offer.ask.always = { rules: ['Bash(npm test *)'], scope: 'in this project, just for you' };
+        emit('edge', 'top'); emit('snapshot', { mode: 'alert', items: [offer] });
+        await wait(50);
+        var rule = card.querySelector('.rule');
+        if (!rule) return 'no rule line';
+        if (rule.textContent !== 'Always allow keeps Bash(npm test *) in this project, just for you.') return 'rule line reads: ' + rule.textContent;
+        var b = Array.prototype.find.call(card.querySelectorAll('button.b'), function (x) { return x.textContent === 'Always allow'; });
+        if (!b) return 'no Always allow button';
+        var labels = Array.prototype.map.call(card.querySelectorAll('.acts button.b'), function (x) { return x.textContent; }).join(',');
+        if (labels !== 'Always allow,Deny,Allow') return 'buttons: ' + labels;
+        var t = performance.now();
+        b.click();
+        var sent = calls.filter(function (c) { return c.cmd === 'answer' && c.t >= t; });
+        await settleHidden();
+        return sent.length === 1 && sent[0].args.choice === 'always' && sent[0].args.askId === 'r-aa' ? true : 'sent ' + JSON.stringify(sent);
+      }],
+      ['F13 without an offer there is no Always allow and no rule line', async function () {
+        emit('edge', 'top'); emit('snapshot', ALERT);
+        await wait(50);
+        var labels = Array.prototype.map.call(card.querySelectorAll('.acts button.b'), function (x) { return x.textContent; }).join(',');
+        var ok = !card.querySelector('.rule') && labels === 'Deny,Allow';
+        await settleHidden();
+        return ok ? true : 'buttons: ' + labels;
+      }],
+      ['F14 a rule is shown as text, never as markup', async function () {
+        var offer = item('xs');
+        offer.ask.always = { rules: ['Bash(echo <img src=x onerror=alert(1)>)'], scope: 'for this session' };
+        emit('edge', 'top'); emit('snapshot', { mode: 'alert', items: [offer] });
+        await wait(50);
+        var ok = !card.querySelector('.rule img') && card.querySelector('.rule code').textContent.indexOf('<img') >= 0;
+        await settleHidden();
+        return ok;
+      }],
     ];
 
     (async function () {

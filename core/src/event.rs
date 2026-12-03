@@ -1,6 +1,7 @@
 //! Something an agent told PerchWin through a hook, the moment it happened. Port of `HookEvent` in Perch's LiveStatus.swift.
 
-use crate::ask::Ask;
+use crate::always::Always;
+use crate::ask::{Ask, AskKind};
 use crate::Millis;
 use serde_json::Value;
 
@@ -60,6 +61,9 @@ impl HookEvent {
             "PermissionRequest" => {
                 let mut a = Ask::new(request_id, agent, s("tool_name").unwrap_or("tool"), &input);
                 a.helper = helper.clone();
+                if a.kind == AskKind::Permission {
+                    a.always = Always::from_suggestions(o.get("permission_suggestions"));
+                }
                 Kind::Asks(a)
             }
             "PreToolUse" => {

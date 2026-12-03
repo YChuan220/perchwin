@@ -18,6 +18,7 @@
 //! | `place`     | `NotchPanel.swift` (where the panel sits: the notch there, the taskbar corner here) |
 
 pub mod agent;
+pub mod always;
 pub mod away;
 pub mod ask;
 pub mod desktop;

@@ -171,6 +171,20 @@
         other.title = 'Type your own answer';
         acts.appendChild(other);
       } else if (ask && ask.answerable) {
+        if (ask.always && ask.always.rules.length) {
+          // The rule Claude Code offered, shown before you take it: what it lets through, and where it is kept.
+          var rule = el('div', 'rule');
+          rule.appendChild(el('span', null, 'Always allow keeps '));
+          ask.always.rules.forEach(function (text, i) {
+            if (i) rule.appendChild(document.createTextNode(', '));
+            rule.appendChild(el('code', null, text));
+          });
+          rule.appendChild(el('span', null, ' ' + ask.always.scope + '.'));
+          r.appendChild(rule);
+          var always = button('Always allow', 'quiet', null, function (b) { answer(ask, 'always', b); });
+          always.title = 'Allow, and don’t ask again: ' + ask.always.rules.join(', ');
+          acts.appendChild(always);
+        }
         acts.appendChild(button('Deny', '', null, function (b) { answer(ask, 'deny', b); }));
         acts.appendChild(button('Allow', 'primary', null, function (b) { answer(ask, 'allow', b); }));
       } else if (item.canOpen) {
@@ -284,7 +298,8 @@
     var now = Date.now();
     var samples = {
       ask: { mode: 'alert', items: [{ sessionId: 'a', title: 'Fix the hero', folder: 'site', status: 'asking', text: 'Claude wants to run a command', at: now - 20000, inApp: true, canOpen: true,
-        ask: { id: 'r1', kind: 'permission', title: 'Claude wants to run a command', subject: 'npm run build && npm test', answerable: true, options: [] } }] },
+        ask: { id: 'r1', kind: 'permission', title: 'Claude wants to run a command', subject: 'npm run build && npm test', answerable: true, options: [],
+          always: { rules: ['Bash(npm run build *)', 'Bash(npm test *)'], scope: 'in this project, just for you' } } }] },
       question: { mode: 'alert', items: [{ sessionId: 'b', title: 'Pick a database', folder: 'api', status: 'asking', text: 'Claude asked you something', at: now - 60000, inApp: true, canOpen: true,
         ask: { id: 'r2', kind: 'question', title: 'Claude asked you something', subject: 'Which database should the API use?', answerable: true, options: ['Postgres', 'SQLite'] } }] },
       done: { mode: 'alert', items: [{ sessionId: 'c', title: 'portfolio', folder: 'portfolio', status: 'finished', text: 'Claude finished', outcome: 'The page transitions now run at 60 fps on the home page.', at: now - 5000, inApp: false, canOpen: true }] },

@@ -14,6 +14,11 @@ An unofficial Windows port of [Perch](https://github.com/asafofer/perch), the ma
 - **Type your own answer.** A question card also has **Other…**: click it, type, press <kbd>Enter</kbd> (or
   <kbd>Esc</kbd> to go back to the choices). Only then does PerchWin take the keyboard, and it hands it back to the
   window you were in as soon as you send, cancel or click away.
+- **Always allow.** When Claude Code offers its own "Yes, and don't ask again" rule for a request, the card shows that
+  rule and where it will be kept (say, `Bash(npm test *)` in this project, just for you) before you press **Always
+  allow**. PerchWin only passes Claude Code's rule on: it never changes the permission mode, never adds a folder, and
+  never lets a whole shell through (`Bash`, `Bash(*)`). Each rule you keep is written to the log. To take one back,
+  remove it from `.claude/settings.local.json` (or the settings file the card named), or use `/permissions` in a terminal.
 - **Jump back.** One click opens the session in the Claude app, or its folder in VS Code for a terminal session.
 - **While you were away.** Step away for a while (10 min by default) and, when you are back, one card says what each
   session did meanwhile: what finished and when, what is still waiting on you (answer it right there), with Pick up to

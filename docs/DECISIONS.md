@@ -18,6 +18,10 @@
 | 2026-12-03 | 打字答案先 trim；空白回 `Empty`，超過 2000 字元（以字元數計，不是位元組）回 `TooLong`，不偷偷截斷 | 截斷會無聲地弄丟使用者的內容 |
 | 2026-12-03 | 點別處只還鍵盤、保留已打的字；只有 Esc 才清掉 | 切去別的視窗複製東西時，不會弄丟草稿 |
 | 2026-12-03 | 中文等輸入法選字時按 Enter 不送出（`isComposing`） | 中文使用者用 Enter 選字 |
+| 2026-12-03 | 「Always allow」沿用 Claude Code 自己的規則：讀 PermissionRequest hook 的 `permission_suggestions`，回覆時放進 `decision.updatedPermissions`，由 Claude Code 寫進它指定的設定檔；PerchWin 自己不寫 settings 檔 | 和 app 裡「Yes, and don't ask again」完全同一條規則、同一個位置；不用自己猜規則語法，也不會和使用者的設定檔互相覆蓋（依據：code.claude.com/docs/en/hooks 的 PermissionRequest 章節） |
+| 2026-12-03 | 只轉交 `addRules` + `allow`、目的地限 `session` / `localSettings` / `projectSettings` / `userSettings`；絕不轉交 `setMode`（可能是 `bypassPermissions`）、`addDirectories`、deny/ask 規則；整個 shell 的規則（`Bash`、`Bash(*)`、`Bash(:*)`）一律拒絕；只重建 `toolName` / `ruleContent` 欄位；一張卡片只用一個目的地 | 卡片按得很快，過寬的規則一按就放行所有指令；只允許「放行某一類指令」這種可以預覽、可以撤銷的變更 |
+| 2026-12-03 | 規則與存放位置在按下前就顯示在卡片上；每次 Always allow 都寫進 log（`always allowed from the card: <規則> (<目的地>)`） | 按之前看得到放行了什麼，之後也查得到、能撤銷 |
+| 2026-12-03 | 三個 branch（`feat/corner-card` v0.2.1、`feat/card-text-answer` v0.3.0、`feat/always-allow`）合併時才決定發佈版本號；`feat/always-allow` 保持 0.2.1 | 三個 branch 平行開發，各自 bump 會互相衝突 |
 
 ## 目前版本狀態
 
@@ -25,6 +29,10 @@
   - 問題卡片的「Other…」→ 輸入框 + Send；Enter 送出、Esc 回到選項；送出時答案放進 hook 的 `updatedInput.answers`，和 app 的 Other 格式一樣
   - 新的 Tauri 指令：`answer_text`、`take_keyboard`、`give_back_keyboard`；問題在 app 裡被答掉、卡片收起時，Rust 自己把鍵盤還回去
   - 新卡片快照（30 秒重新整理、其他 session 有變化）不會吃掉正在打的字、焦點和游標位置
+- **Always allow**（branch `feat/always-allow`，從 `feat/corner-card` 開出，尚未合併、尚未推送）
+  - `core/src/always.rs`：篩選 `permission_suggestions`（7 個單元測試）；`Hub::answer` 只在有可轉交規則時接受 `"always"`（`tests/hub.rs` 新增 5 個測試）
+  - 卡片：`Always allow` 按鈕放在 Deny / Allow 左邊，上方一行灰字「Always allow keeps `<規則>` `<範圍>`.」
+  - 瀏覽器測試 F12–F14（規則與範圍顯示、送出 `always`、沒有規則時不出現、規則當純文字顯示不當 HTML）；整套 14/14
 - **v0.2.1**（branch `feat/corner-card`，尚未合併）
   - 修正：沒有 session 時右上角殘留一條黑色長條（`.card { display: flex }` 蓋過 `[hidden]`，加上 Tauri `hide()` 沒有真的隱藏視窗）
   - 卡片從右上角縫隙滑出（380ms，略帶回彈）、收回（200ms）後才隱藏視窗；工作列在下方時改從右下角
@@ -65,6 +73,7 @@
 
 - **v0.3.0：Claude Code 是否接受「不在選項裡」的答案**（hook 的 `updatedInput.answers`）。目前是從格式推論（app 的 Other 也是這樣送），要在 Windows 上實測
 - v0.3.0：按 Other 後面板真的拿到鍵盤（`SetForegroundWindow` 的前景鎖規則）、WebView2 裡的輸入框能打字（含中文輸入法）、送出 / Esc / 點別處後焦點回到原本的視窗
+- Always allow：Claude app（桌面版）的 PermissionRequest hook 是否真的帶 `permission_suggestions`（文件只有一個範例，沒說一定會有）；桌面 session 是否會套用 `updatedPermissions`、寫進 `.claude/settings.local.json`；Rust 編譯（本機沒有 Rust，只能靠 CI）
 - v0.2.1：Windows 實機上卡片收回後視窗真的消失、不再擋住滑鼠點擊；動畫在 WebView2 是否順暢
 - v0.2.0 在 Windows 編譯與自動 Release
 - `claude://` 能否叫出 MSIX 版 Claude app

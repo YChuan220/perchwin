@@ -406,3 +406,95 @@ fn yesterdays_news_is_history() {
     let now = 2 * 1440 * MIN;
     assert!(!hub.came_back(Some(now - 60 * MIN), now));
 }
+
+/// A command request carrying Claude Code's own "don't ask again" offer, as its PermissionRequest hook sends it.
+fn bash_with_offer(session: &str, suggestions: Value) -> Value {
+    let mut b = bash(session);
+    b["permission_suggestions"] = suggestions;
+    b
+}
+
+fn npm_test_rule() -> Value {
+    json!([{ "type": "addRules", "rules": [{ "toolName": "Bash", "ruleContent": "npm test *" }], "behavior": "allow", "destination": "localSettings" }])
+}
+
+#[test]
+fn always_allow_passes_claude_codes_rule_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut hub = Hub::new(vec![app_list(dir.path(), "s1")]);
+    let r = req("PermissionRequest", bash_with_offer("s1", npm_test_rule()));
+    let Decision::Hold { ask_id, mut answer } = hub.on_request(&r, 1_000) else { panic!("not held") };
+
+    let snap = hub.snapshot(1_000);
+    let always = snap.items[0].ask.as_ref().unwrap().always.as_ref().unwrap();
+    assert_eq!(always.rules, vec!["Bash(npm test *)"]);
+    assert_eq!(always.scope, "in this project, just for you");
+
+    hub.answer(&ask_id, "always", 2_000).unwrap();
+    let body: Value = serde_json::from_slice(&answer.try_recv().unwrap()).unwrap();
+    let decision = &body["hookSpecificOutput"]["decision"];
+    assert_eq!(decision["behavior"], "allow");
+    assert_eq!(decision["updatedPermissions"], npm_test_rule());
+    assert_eq!(hub.snapshot(2_000).mode, Mode::Hidden);
+}
+
+#[test]
+fn plain_allow_keeps_no_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut hub = Hub::new(vec![app_list(dir.path(), "s1")]);
+    let r = req("PermissionRequest", bash_with_offer("s1", npm_test_rule()));
+    let Decision::Hold { ask_id, mut answer } = hub.on_request(&r, 1_000) else { panic!("not held") };
+    hub.answer(&ask_id, "allow", 2_000).unwrap();
+    let body: Value = serde_json::from_slice(&answer.try_recv().unwrap()).unwrap();
+    assert!(body["hookSpecificOutput"]["decision"].get("updatedPermissions").is_none());
+}
+
+#[test]
+fn no_offer_or_an_unsafe_one_means_no_always_allow() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut hub = Hub::new(vec![app_list(dir.path(), "s1")]);
+    let unsafe_offers = [
+        Value::Null,
+        json!([{ "type": "setMode", "mode": "bypassPermissions", "destination": "session" }]),
+        json!([{ "type": "addRules", "rules": [{ "toolName": "Bash" }], "behavior": "allow", "destination": "localSettings" }]),
+    ];
+    for (i, offer) in unsafe_offers.into_iter().enumerate() {
+        let session = format!("s1-{i}");
+        let mut body = bash_with_offer("s1", offer);
+        body["session_id"] = json!(session);
+        let mut r = req("PermissionRequest", body);
+        r.entrypoint = Some("claude-desktop".into());
+        let Decision::Hold { ask_id, mut answer } = hub.on_request(&r, 1_000 + i as u64) else { panic!("not held") };
+        let snap = hub.snapshot(1_000 + i as u64);
+        let item = snap.items.iter().find(|it| it.session_id == session).unwrap();
+        assert!(item.ask.as_ref().unwrap().always.is_none(), "offer {i}");
+        assert_eq!(hub.answer(&ask_id, "always", 2_000), Err(AnswerError::BadChoice), "offer {i}");
+        assert!(answer.try_recv().is_err(), "offer {i}: nothing may reach the hook");
+        hub.answer(&ask_id, "deny", 2_000).unwrap();
+    }
+}
+
+#[test]
+fn a_question_never_offers_always_allow() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut hub = Hub::new(vec![app_list(dir.path(), "s1")]);
+    let body = json!({"session_id": "s1", "tool_name": "AskUserQuestion", "permission_suggestions": npm_test_rule(),
+        "tool_input": {"questions": [{"question": "Which?", "header": "Pick", "multiSelect": false, "options": [{"label": "A"}, {"label": "B"}]}]}});
+    let Decision::Hold { ask_id, .. } = hub.on_request(&req("PermissionRequest", body), 1_000) else { panic!("not held") };
+    assert!(hub.snapshot(1_000).items[0].ask.as_ref().unwrap().always.is_none());
+    assert_eq!(hub.answer(&ask_id, "always", 2_000), Err(AnswerError::BadChoice));
+}
+
+#[test]
+fn always_allowing_is_noted_in_the_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut hub = Hub::new(vec![app_list(dir.path(), "s1")]);
+    let log = dir.path().join("perchwin.log");
+    hub.log = Some(log.clone());
+    let r = req("PermissionRequest", bash_with_offer("s1", npm_test_rule()));
+    // Keep the hook's end open: with it gone, the answer would be too late.
+    let Decision::Hold { ask_id, answer: _hook } = hub.on_request(&r, 1_000) else { panic!("not held") };
+    hub.answer(&ask_id, "always", 2_000).unwrap();
+    let text = std::fs::read_to_string(log).unwrap();
+    assert!(text.contains("always allowed from the card: Bash(npm test *) (localSettings)"), "{text}");
+}
