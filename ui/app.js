@@ -218,6 +218,7 @@
   var fanned = false;
   var expanded = false;
   var fanTimer = 0;
+  var peekId = null; // in the opened pile, the card the mouse is on: it shows whole
 
   function reportSize() {
     requestAnimationFrame(function () {
@@ -234,6 +235,7 @@
     var s = stackEl();
     if (!s || expanded || fanned === on) return;
     fanned = on;
+    if (!on) peekId = null;
     s.classList.toggle('fan', on);
     reportSize();
   }
@@ -267,8 +269,10 @@
   // pile of cards seen from above. Deeper than four, a card hides behind the fourth.
   var PILE = [0, 12, 21, 28, 33];
   // Opened (the mouse on the pile): the top card lifts away by OPEN_GAP and the rest fan out under it as a wallet's pile.
-  // Every card is whole and the top card's size. The newest lies on top of the pile, whole; each older one lies under
-  // the one before and sticks out OPEN_STRIP px below it, the oldest at the bottom. Five show; deeper ones hide.
+  // Every card is the top card's size; each lies on the one above and covers all of it but its top OPEN_STRIP px (its
+  // title row). One card shows whole: the one the mouse is on (at first the last). The newer ones stack above it, the
+  // older ones below it, the last of those as just its title strip, so the pile keeps one height wherever the mouse is.
+  // Five show; deeper ones hide.
   var OPEN_GAP = 12, OPEN_STRIP = 36, OPEN_SHOWN = 5;
   var seenAsks = {}; // the requests already in the pile: anything else just arrived and lands on top
 
@@ -314,7 +318,12 @@
       if (k > 0) {
         r.addEventListener('click', function () { bringToFront(item.sessionId); });
         // The pile opens when the mouse reaches it, not while you are on the card on top.
-        r.addEventListener('mouseenter', function () { clearTimeout(fanTimer); setFan(true); });
+        r.addEventListener('mouseenter', function () {
+          clearTimeout(fanTimer);
+          peekId = item.sessionId;
+          layoutOpen(stack);
+          setFan(true);
+        });
         if (!expanded) r.title = 'Bring to front';
       }
       stack.appendChild(r);
@@ -328,17 +337,32 @@
     // The cards behind are as tall as the front one, so each sticks out by its own strip.
     var frontH = stack.firstChild.offsetHeight;
     stack.style.setProperty('--front-h', frontH + 'px');
-    // Where each card goes when the pile opens.
-    var y = frontH + OPEN_GAP, shownBehind = Math.min(ordered.length - 1, OPEN_SHOWN);
-    [].slice.call(stack.children, 1).forEach(function (r, i) {
-      r.style.setProperty('--open-y', y + 'px');
-      if (i + 1 < OPEN_SHOWN) y += OPEN_STRIP;
-    });
-    stack.style.setProperty('--open-pile', (OPEN_GAP + (shownBehind - 1) * OPEN_STRIP + frontH) + 'px');
+    layoutOpen(stack);
     void stack.offsetHeight;
     stack.classList.remove('instant');
     updateFade();
     settle(stack, before);
+  }
+
+  // Where each card goes when the pile opens, with the peeked card whole.
+  function layoutOpen(stack) {
+    if (!stack || !stack.firstChild) return;
+    var H = stack.firstChild.offsetHeight, S = OPEN_STRIP, base = H + OPEN_GAP;
+    var backs = [].slice.call(stack.children, 1);
+    var m = Math.min(backs.length, OPEN_SHOWN);
+    var p = backs.slice(0, m).findIndex(function (r) { return r.dataset.sid === peekId; });
+    if (p < 0) p = m - 1;
+    backs.forEach(function (r, i) {
+      var j = Math.min(i, m - 1);
+      var y = j <= p ? base + j * S : base + p * S + H + (j - p - 1) * S;
+      // Below the whole card, each card ends where the pile ends, so none sticks out under the last one.
+      var bottom = base + (m - 1) * S + H;
+      var h = j > p ? Math.min(H, bottom - y) : H;
+      r.style.setProperty('--open-y', y + 'px');
+      r.style.setProperty('--open-h', h + 'px');
+      r.classList.toggle('peek', i === p);
+    });
+    stack.style.setProperty('--open-pile', (OPEN_GAP + (m - 1) * S + H) + 'px');
   }
 
   // Moves the cards from where they were to where they are now: the ones a new card lands on sink into the pile, and
@@ -413,6 +437,7 @@
     if (snap.mode === 'hidden') {
       // Next time, a stack starts stacked, its newest request on top.
       frontId = null;
+      peekId = null;
       seenAsks = {};
       fanned = false;
       expanded = false;
@@ -522,6 +547,20 @@
     if (/[?&]all=1/.test(location.search)) expanded = true;
     snap = sample;
     render();
+    // &peek=N: the opened pile with the mouse on its Nth card (0 is the newest).
+    var peekAt = (location.search.match(/[?&]peek=([0-9]+)/) || [])[1];
+    var peekCard = peekAt != null && card.querySelectorAll('.stack > .back')[+peekAt];
+    if (peekCard) {
+      // Straight to the opened state, without the transition, so a screenshot shows where everything ends up.
+      var opened = stackEl();
+      opened.classList.add('instant');
+      peekId = peekCard.dataset.sid;
+      layoutOpen(opened);
+      fanned = false;
+      setFan(true);
+      void opened.offsetHeight;
+      opened.classList.remove('instant');
+    }
     // Press N for a new request landing on top (for watching the pile, or recording it).
     var landed = 0;
     document.addEventListener('keydown', function (ev) {

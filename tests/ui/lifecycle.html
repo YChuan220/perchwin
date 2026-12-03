@@ -597,7 +597,7 @@
       ['S14 opened like the wallet: the top card lifts away, the pile fans out under it, titles showing, all one size', async function () {
         emit('edge', 'top'); emit('snapshot', stackOf(7));
         await settled();
-        backs()[0].dispatchEvent(new MouseEvent('mouseenter'));
+        backs()[4].dispatchEvent(new MouseEvent('mouseenter')); // the mouse on the last card: it shows whole
         await settled();
         var f = fronts()[0].getBoundingClientRect(), b = backs().map(function (x) { return x.getBoundingClientRect(); });
         var gap = Math.round(b[0].top - f.bottom);
@@ -605,7 +605,7 @@
         // Whole cards, as big as the top one: only the next card covers them.
         var sameSize = b.slice(0, 5).every(function (r) { return Math.abs(r.width - f.width) < 0.5 && Math.abs(r.height - f.height) < 0.5; });
         var titles = backs().slice(0, 5).every(function (x) { return getComputedStyle(x.querySelector('.top')).opacity === '1'; });
-        var hidden = backs().slice(5).every(function (x) { return getComputedStyle(x).opacity === '0'; });
+        var hidden = backs().slice(5).every(function (x) { return getComputedStyle(x).visibility === 'hidden'; });
         var lifted = new DOMMatrix(getComputedStyle(fronts()[0]).transform).m42 < 0;
         await settleHidden();
         // 12px apart, plus the 2px the top card lifts.
@@ -630,30 +630,43 @@
         await settleHidden();
         return Math.abs(start - tall * 0.965) < 2 && Math.abs(end - short * 0.965) < 2 ? true : 'height ' + start + ' -> ' + end + ' (was ' + tall + ', top now ' + short + ')';
       }],
-      ['S16 in the opened pile the newest lies on top, whole; older ones lie under it, oldest at the bottom, each title in the strip that shows', async function () {
-        emit('edge', 'top'); emit('snapshot', stackOf(5));
+      ['S17 the mouse on a middle card shows it whole; newer cards stack above it, older below, the pile keeps its height', async function () {
+        emit('edge', 'top'); emit('snapshot', stackOf(6));
         await settled();
-        backs()[0].dispatchEvent(new MouseEvent('mouseenter'));
+        backs()[4].dispatchEvent(new MouseEvent('mouseenter'));
+        await settled(); await waitResize();
+        var h0 = last('resize').args.height, t0 = performance.now();
+        backs()[2].dispatchEvent(new MouseEvent('mouseenter'));
         await settled();
-        var b = backs(), r = b.map(function (x) { return x.getBoundingClientRect(); });
+        var b = backs(), r = b.map(function (x) { return x.getBoundingClientRect(); }), H = fronts()[0].offsetHeight;
         var out = [];
-        if (titleOf(b[0]) !== 'Session s1' || titleOf(b[3]) !== 'Session s4') out.push('order ' + b.map(titleOf).join(','));
-        // Where two cards overlap, the newer one is the one you see and click.
-        [1, 2, 3].forEach(function (i) {
-          if (r[i].top + 8 > innerHeight) { out.push('window too small to look at card ' + i); return; }
-          var hit = document.elementFromPoint(r[i].left + r[i].width / 2, r[i].top + 8);
-          var seen = b.findIndex(function (x) { return x.contains(hit); });
-          if (seen < 0 || seen >= i) out.push('card ' + i + ' lies on top of a newer one (you see card ' + seen + ')');
-        });
-        // Each older card's title sits in the strip below the card on it.
-        [1, 2, 3].forEach(function (i) {
-          var t = b[i].querySelector('.top').getBoundingClientRect();
-          if (t.top < r[i - 1].bottom - 0.5 || t.bottom > r[i].bottom + 0.5) out.push('title of card ' + i + ' at ' + Math.round(t.top) + '-' + Math.round(t.bottom) + ', strip ' + Math.round(r[i - 1].bottom) + '-' + Math.round(r[i].bottom));
-        });
-        var newestTitle = b[0].querySelector('.top').getBoundingClientRect();
-        if (Math.abs(newestTitle.top - r[0].top - 10) > 1) out.push('newest title not at its top');
+        if (!b[2].classList.contains('peek')) out.push('not the one shown');
+        if (getComputedStyle(b[2].querySelector('.text')).opacity !== '1') out.push('its content is hidden');
+        if (Math.round(r[2].height) !== H) out.push('height ' + r[2].height + ', top card ' + H);
+        var hit = document.elementFromPoint(r[2].left + r[2].width / 2, r[2].bottom - 6);
+        if (!b[2].contains(hit)) out.push('something covers its bottom');
+        var steps = [1, 2].map(function (i) { return Math.round(r[i].top - r[i - 1].top); });
+        if (steps.join(',') !== '36,36') out.push('above it ' + steps);
+        if (Math.round(r[3].top) !== Math.round(r[2].bottom)) out.push('the next one starts at ' + r[3].top + ', not under it at ' + r[2].bottom);
+        if (Math.round(r[4].top - r[3].top) !== 36) out.push('below it ' + (r[4].top - r[3].top));
+        if (Math.abs(r[3].bottom - r[4].bottom) > 0.5) out.push('ragged bottom');
+        if (count('resize', t0) && last('resize').args.height !== h0) out.push('panel ' + h0 + ' -> ' + last('resize').args.height);
         await settleHidden();
         return out.length ? out.join('; ') : true;
+      }],
+      ['S18 the card shown whole can be answered right there; the others cannot', async function () {
+        emit('edge', 'top'); emit('snapshot', stackOf(4));
+        await settled();
+        backs()[1].dispatchEvent(new MouseEvent('mouseenter'));
+        await settled();
+        var shown = backs()[1].querySelector('.acts button.b.primary'), other = backs()[2].querySelector('.acts button.b');
+        var otherCanPress = getComputedStyle(other).pointerEvents !== 'none';
+        var t = performance.now();
+        shown.click();
+        var sent = calls.filter(function (c) { return c.cmd === 'answer' && c.t >= t; });
+        await settleHidden();
+        if (otherCanPress) return 'a covered card can be pressed';
+        return sent.length === 1 && sent[0].args.askId === 'r-s2' && sent[0].args.choice === 'allow' ? true : 'sent ' + JSON.stringify(sent.map(function (c) { return c.args; }));
       }],
     ];
 
