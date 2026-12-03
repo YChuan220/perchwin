@@ -415,6 +415,7 @@
         emit('edge', 'top'); emit('snapshot', stackOf(3));
         await waitResize();
         var h0 = last('resize').args.height;
+        var fh = fronts()[0].offsetHeight; // read now: the cards are gone by the time the sizes are checked
         var wrap = card.querySelector('.stack-wrap');
         backs()[0].dispatchEvent(new MouseEvent('mouseenter'));
         await waitResize();
@@ -427,8 +428,8 @@
         var folded = !card.querySelector('.stack').classList.contains('fan');
         await settleHidden();
         if (!spread) return 'did not spread';
-        // Three cards, opened: a 12px gap, 36px of the first card's title, a 44px strip; closed: 12 + 9px of edges.
-        if (h1 - h0 !== 12 + 36 + 44 - 21) return 'panel ' + h0 + ' -> ' + h1;
+        // Three cards, opened: a 12px gap, 36px of the first card's title, then the last card whole; closed: 12 + 9px of edges.
+        if (h1 - h0 !== 12 + 36 + fh - 21) return 'panel ' + h0 + ' -> ' + h1 + ' (top card ' + fh + ')';
         return folded && h2 === h0 ? true : 'folded ' + folded + ', panel back to ' + h2 + ' (was ' + h0 + ')';
       }],
       ['S4 clicking a card behind brings it to the front, and it stays there on the next snapshot', async function () {
@@ -601,7 +602,8 @@
         var f = fronts()[0].getBoundingClientRect(), b = backs().map(function (x) { return x.getBoundingClientRect(); });
         var gap = Math.round(b[0].top - f.bottom);
         var strips = [1, 2, 3, 4].map(function (i) { return Math.round(b[i].top - b[i - 1].top); });
-        var sameSize = b.slice(0, 5).every(function (r) { return Math.abs(r.width - f.width) < 0.5; });
+        // Whole cards, as big as the top one: only the next card covers them.
+        var sameSize = b.slice(0, 5).every(function (r) { return Math.abs(r.width - f.width) < 0.5 && Math.abs(r.height - f.height) < 0.5; });
         var titles = backs().slice(0, 5).every(function (x) { return getComputedStyle(x.querySelector('.top')).opacity === '1'; });
         var hidden = backs().slice(5).every(function (x) { return getComputedStyle(x).opacity === '0'; });
         var lifted = new DOMMatrix(getComputedStyle(fronts()[0]).transform).m42 < 0;

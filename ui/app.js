@@ -266,10 +266,10 @@
   // How far each card behind sticks out below the front one, nearest first: each strip narrower than the last, like a
   // pile of cards seen from above. Deeper than four, a card hides behind the fourth.
   var PILE = [0, 12, 21, 28, 33];
-  // Opened (the mouse on the pile): the top card lifts away by OPEN_GAP and the rest fan out under it as a wallet's pile,
-  // the same size as the top card, each showing OPEN_STRIP px (its title row) above the next. Five show; deeper ones
-  // hide behind the fifth. A card in the opened pile is a TAB-high strip.
-  var OPEN_GAP = 12, OPEN_STRIP = 36, TAB = 44, OPEN_SHOWN = 5;
+  // Opened (the mouse on the pile): the top card lifts away by OPEN_GAP and the rest fan out under it as a wallet's pile.
+  // Every card is whole and the top card's size; each lies on the one above and covers all of it but its top OPEN_STRIP
+  // px (its title row), so the last one shows whole. Five show; deeper ones hide behind the fifth.
+  var OPEN_GAP = 12, OPEN_STRIP = 36, OPEN_SHOWN = 5;
   var seenAsks = {}; // the requests already in the pile: anything else just arrived and lands on top
 
   // Where each card of the stack is now, so the next drawing can move them from there.
@@ -334,7 +334,7 @@
       r.style.setProperty('--open-y', y + 'px');
       if (i + 1 < OPEN_SHOWN) y += OPEN_STRIP;
     });
-    stack.style.setProperty('--open-pile', (OPEN_GAP + (shownBehind - 1) * OPEN_STRIP + TAB) + 'px');
+    stack.style.setProperty('--open-pile', (OPEN_GAP + (shownBehind - 1) * OPEN_STRIP + frontH) + 'px');
     void stack.offsetHeight;
     stack.classList.remove('instant');
     updateFade();
