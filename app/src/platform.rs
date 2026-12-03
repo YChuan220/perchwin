@@ -8,7 +8,7 @@ mod imp {
     use tauri::WebviewWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOSIZE, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     };
 
     fn hwnd(w: &WebviewWindow) -> Option<windows_sys::Win32::Foundation::HWND> {
@@ -34,6 +34,18 @@ mod imp {
         unsafe {
             ShowWindow(h, SW_SHOWNOACTIVATE);
             SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+
+    /// Hides the panel. Straight through Win32, like `show_quietly`: Tauri never saw the panel shown, so its own `hide`
+    /// thinks there is nothing to do and the empty, transparent window stays on screen, catching clicks.
+    pub fn hide(w: &WebviewWindow) {
+        let Some(h) = hwnd(w) else {
+            let _ = w.hide();
+            return;
+        };
+        unsafe {
+            ShowWindow(h, SW_HIDE);
         }
     }
 
@@ -80,6 +92,9 @@ mod imp {
     pub fn show_quietly(w: &WebviewWindow) {
         let _ = w.show();
     }
+    pub fn hide(w: &WebviewWindow) {
+        let _ = w.hide();
+    }
     pub fn open_in_vscode(folder: &str) -> bool {
         std::process::Command::new("code").arg(folder).spawn().is_ok()
     }
@@ -96,6 +111,9 @@ pub fn make_panel(w: &WebviewWindow) {
 }
 pub fn show_quietly(w: &WebviewWindow) {
     imp::show_quietly(w)
+}
+pub fn hide(w: &WebviewWindow) {
+    imp::hide(w)
 }
 pub fn open_in_vscode(folder: &str) -> bool {
     imp::open_in_vscode(folder)

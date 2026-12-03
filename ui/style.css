@@ -30,21 +30,59 @@ html, body {
   overflow: hidden;
 }
 
+/* The stage is the panel itself, flush in the corner between the taskbar and the screen's edge. Its padding is the gap
+   Windows leaves around a notification, plus room for the shadow; whatever pokes out of it is cut off, so the card
+   seems to come out of the seam between taskbar and screen edge. With the taskbar at the bottom it flips. */
+:root { --gap: 12px; --card-w: 400px; }
+.stage {
+  width: calc(var(--card-w) + var(--gap) + 20px);
+  padding: var(--gap) var(--gap) 24px 20px;
+  overflow: hidden;
+}
+.from-bottom .stage { padding: 24px var(--gap) var(--gap) 20px; }
+
 .card {
+  width: var(--card-w);
+  max-height: var(--card-max, 600px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
   margin: 0;
   padding: 10px;
   border-radius: 18px;
   background: var(--bg);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   display: flex;
   flex-direction: column;
   gap: 6px;
-  animation: slide 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transform-origin: top right;
 }
+/* `display: flex` would otherwise beat the hidden attribute and leave an empty strip of card on screen. */
+.card[hidden] { display: none; }
+.from-bottom .card { transform-origin: bottom right; }
 
-/* In from the right, like a Windows notification. */
-@keyframes slide { from { transform: translateX(28px); opacity: 0; } to { transform: none; opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .card { animation: none; } }
+/* Out of the corner: pushed out from behind the taskbar's end, quick at first, settling with a slight overshoot. */
+.card.entering { animation: out-of-corner 380ms cubic-bezier(0.18, 0.9, 0.24, 1.12) both; }
+.card.leaving { animation: into-corner 200ms cubic-bezier(0.5, 0, 0.75, 0) both; pointer-events: none; }
+@keyframes out-of-corner {
+  from { transform: translate(calc(100% + var(--gap)), calc(-100% - var(--gap))) scale(0.9); }
+  to { transform: none; }
+}
+@keyframes into-corner {
+  from { transform: none; }
+  to { transform: translate(calc(100% + var(--gap)), calc(-100% - var(--gap))) scale(0.9); }
+}
+.from-bottom .card.entering { animation-name: out-of-bottom-corner; }
+.from-bottom .card.leaving { animation-name: into-bottom-corner; }
+@keyframes out-of-bottom-corner {
+  from { transform: translate(calc(100% + var(--gap)), calc(100% + var(--gap))) scale(0.9); }
+  to { transform: none; }
+}
+@keyframes into-bottom-corner {
+  from { transform: none; }
+  to { transform: translate(calc(100% + var(--gap)), calc(100% + var(--gap))) scale(0.9); }
+}
+@media (prefers-reduced-motion: reduce) { .card.entering, .card.leaving { animation-duration: 1ms; } }
 
 .head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 2px 6px; }
 .head h1 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text); }

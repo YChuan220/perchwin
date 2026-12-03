@@ -1,0 +1,60 @@
+# PerchWin — 決策與進度
+
+## 已定的決策
+
+| 日期 | 決策 | 理由 |
+| --- | --- | --- |
+| 2026-11 | 用 Tauri 2 + Rust 改寫，不沿用 Perch 的 Swift | Perch 綁 macOS（NSPanel、notch）；Rust 核心可在 Linux CI 測試 |
+| 2026-11 | `core/` 純邏輯（對應 Perch 的 PerchCore）、`app/` 是 Windows 外殼 | 核心可單元測試，上游修正好移植 |
+| 2026-11 | 同一個 `perchwin.exe` 兼當 hook（`perchwin.exe hook claude <事件>`），走 named pipe `\\.\pipe\perchwin-<使用者>` | 不依賴 sh / curl / Git Bash |
+| 2026-11 | 不呼叫模型、不消耗 token | 只聽 hook、讀本機檔案 |
+| 2026-11 | 主要支援 Claude app Code 分頁的本機 session；VS Code 終端機只提醒、不攔截 | 終端機的 prompt 不能被代答 |
+| 2026-12-02 | 卡片放在工作列右端旁（工作列在上方時：右上角、工作列正下方） | 和 Windows 通知同一個位置 |
+| 2026-12-03 | 「離開回來」卡片：預設離開 10 分鐘、只顯示沒看過的變化、簡報/全螢幕時延後 | v0.2.0 |
+| 2026-12-03 | 面板直接貼齊「工作列 × 螢幕邊緣」的角落，卡片從那道縫斜斜滑出、結束時縮回角落；沒有卡片時視窗完全隱藏 | 不再佔用螢幕；像從角落吐出來，而不是掉下來 |
+| 2026-12-03 | 面板的顯示 / 隱藏都直接走 Win32 `ShowWindow` | Tauri 沒看到我們用 Win32 顯示，它的 `hide()` 會當作已經隱藏而不做事 |
+
+## 目前版本狀態
+
+- **v0.2.1**（branch `feat/corner-card`，尚未合併）
+  - 修正：沒有 session 時右上角殘留一條黑色長條（`.card { display: flex }` 蓋過 `[hidden]`，加上 Tauri `hide()` 沒有真的隱藏視窗）
+  - 卡片從右上角縫隙滑出（380ms，略帶回彈）、收回（200ms）後才隱藏視窗；工作列在下方時改從右下角
+  - `ui/index.html?s=ask`（或 `question` / `done` / `list` / `welcome`，加 `&edge=bottom`）在瀏覽器裡有假的工作列，點空白處可重播動畫
+- v0.2.0：離開回來卡片、Where was I、tag 觸發 GitHub Release
+- v0.1.x：即時狀態、卡片 Allow / Deny / 選項作答、跳回 session、Ctrl+Alt+P 清單、系統匣
+
+## 實機測試紀錄
+
+- v0.1：卡片 Allow / Deny 有效、位置正確、不搶焦點 ✅
+- v0.2.0：沒有 session 時右上角留著一條黑色長條 ❌ → v0.2.1 修正，**待實機確認**
+- v0.2.1 的動畫只在瀏覽器預覽驗證過（Chromium）；本機沒有 Rust，Rust 部分靠 CI 編譯
+- 2026-12-03 失敗情境測試（`tests/ui/lifecycle.html`，模擬 Tauri，Chromium 連跑 3 次皆 11/11）：
+
+  | # | 情境 | 結果 |
+  | --- | --- | --- |
+  | F1 | 啟動時沒事：畫面上什麼都沒有、請 Rust 隱藏 | ✅ |
+  | F2 | 卡片從角落出來、回報的面板大小正確 | ✅ |
+  | F3 | 沒事時先收回、只隱藏一次、不留空條 | ✅ |
+  | F4 | 收回途中來了新卡片：卡片留著、不隱藏 | ✅ |
+  | F5 | 收回途中又收到「沒事」（工作中的 session 一直送 hook） | ❌→✅ 原本會立刻隱藏、切斷動畫；已修 |
+  | F6 | 顯示中重新整理（30 秒一次）不重播動畫 | ✅ |
+  | F7 | 快速來回切換 20 次，最後狀態正確 | ✅ |
+  | F8 | 動畫完全沒跑時，400ms 後備計時器仍會隱藏 | ✅ |
+  | F9 | 工作列在下方：從右下角出來，切回上方後恢復 | ✅ |
+  | F10 | 收回途中按不到按鈕 | ✅ |
+  | F11 | 很長的清單：卡片限高、可捲動 | ❌→✅ 原本超過 640px 會被切掉、按不到（v0.2.0 以前就有）；已修 |
+
+  Rust 端靜態檢查：`hide` 會再確認 hub 是 Hidden 才隱藏；同步 command 與 `push` 都在主執行緒，不會互相穿插。
+  **剩餘風險**（只能實機測）：Rust 編譯、WebView2 透明區域是否真的被裁切；卡片顯示時，左側 20px、下方 24px 的透明陰影區仍會擋點擊；網頁當掉時面板不會自己隱藏。
+
+## 待確認
+
+- v0.2.1：Windows 實機上卡片收回後視窗真的消失、不再擋住滑鼠點擊；動畫在 WebView2 是否順暢
+- v0.2.0 在 Windows 編譯與自動 Release
+- `claude://` 能否叫出 MSIX 版 Claude app
+- 新版 Claude app 的 Code session 清單位置
+
+## 下一步
+
+- README 示範 GIF（可用 `ui/index.html` 預覽頁錄）
+- 回覆功能、Codex / Cursor 支援、鍵盤操作

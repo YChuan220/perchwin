@@ -1,5 +1,5 @@
-//! The app: the card beside the taskbar, the tray icon, the shortcut, the pipe the hooks talk to, and noticing when you
-//! come back from a break.
+//! The app: the card that slides out of the corner beside the taskbar, the tray icon, the shortcut, the pipe the hooks
+//! talk to, and noticing when you come back from a break.
 
 use crate::platform;
 use perchwin_core::away::{self, AwayTracker};
@@ -15,11 +15,6 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
-
-/// The panel's width. Its height follows the card (the page reports it).
-const WIDTH: f64 = 400.0;
-/// Space between the card and the taskbar and screen edge, as Windows leaves around its notifications.
-const MARGIN: f64 = 12.0;
 
 struct AppState {
     hub: Arc<Mutex<Hub>>,
@@ -87,31 +82,36 @@ fn panel(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("panel")
 }
 
-/// Sends the page what to draw, and shows or hides the panel to match.
+/// Sends the page what to draw and shows the panel when there is something. When there is nothing, the page first
+/// tucks the card back into the corner, then asks for `hide`.
 fn push(app: &AppHandle) {
     let snap = app.state::<AppState>().hub.lock().unwrap().snapshot(now_ms());
     let Some(w) = panel(app) else { return };
+    if snap.mode != Mode::Hidden {
+        // Which corner the card comes out of: the top one when the taskbar is at the top, else the bottom one.
+        let from_top = place(&w, None);
+        let _ = w.emit("edge", if from_top { "top" } else { "bottom" });
+    }
     let _ = w.emit("snapshot", &snap);
-    if snap.mode == Mode::Hidden {
-        let _ = w.hide();
-    } else {
-        place(&w, None);
+    if snap.mode != Mode::Hidden {
         platform::show_quietly(&w);
     }
 }
 
-/// Beside the taskbar's right end on the main display, where Windows shows notifications. `size` is the panel's
-/// size when it has just been asked to change (the window may not report it yet).
-fn place(w: &WebviewWindow, size: Option<PhysicalSize<u32>>) {
-    let Ok(Some(m)) = w.primary_monitor() else { return };
-    let Some(size) = size.or_else(|| w.outer_size().ok()) else { return };
+/// Flush against the corner beside the taskbar's right end on the main display, where Windows shows notifications.
+/// The page keeps the gap around the card itself, so the panel's edges are the taskbar's edge and the screen's, and
+/// the card slides out of the seam between them. `size` is the panel's size when it has just been asked to change
+/// (the window may not report it yet). True when the taskbar is at the top.
+fn place(w: &WebviewWindow, size: Option<PhysicalSize<u32>>) -> bool {
+    let Ok(Some(m)) = w.primary_monitor() else { return true };
+    let Some(size) = size.or_else(|| w.outer_size().ok()) else { return true };
     let rect = |x: i32, y: i32, wd: u32, ht: u32| place::Rect { x, y, w: wd as i32, h: ht as i32 };
     let screen = rect(m.position().x, m.position().y, m.size().width, m.size().height);
     let wa = m.work_area();
     let work = rect(wa.position.x, wa.position.y, wa.size.width, wa.size.height);
-    let margin = (MARGIN * m.scale_factor()).round() as i32;
-    let (x, y) = place::corner(screen, work, size.width as i32, size.height as i32, margin);
+    let (x, y) = place::corner(screen, work, size.width as i32, size.height as i32, 0);
     let _ = w.set_position(PhysicalPosition::new(x, y));
+    place::taskbar(screen, work) == place::Taskbar::Top
 }
 
 fn toggle_list(app: &AppHandle) {
@@ -182,13 +182,25 @@ fn close_list(app: AppHandle, state: State<AppState>) {
     push(&app);
 }
 
+/// The page's size for the card and the gap around it, in CSS pixels.
 #[tauri::command]
-fn resize(app: AppHandle, height: f64) {
+fn resize(app: AppHandle, width: f64, height: f64) {
     let Some(w) = panel(&app) else { return };
-    let logical = LogicalSize::new(WIDTH, height.clamp(40.0, 600.0));
+    let logical = LogicalSize::new(width.clamp(200.0, 640.0), height.clamp(40.0, 640.0));
     let _ = w.set_size(logical);
     let scale = w.scale_factor().unwrap_or(1.0);
     place(&w, Some(logical.to_physical(scale)));
+}
+
+/// The card is back in its corner: take the panel off the screen, unless something came up meanwhile.
+#[tauri::command]
+fn hide(app: AppHandle, state: State<AppState>) {
+    if state.hub.lock().unwrap().snapshot(now_ms()).mode != Mode::Hidden {
+        return;
+    }
+    if let Some(w) = panel(&app) {
+        platform::hide(&w);
+    }
 }
 
 // The pipe.
@@ -335,7 +347,7 @@ pub fn run() {
                 .build(),
         )
         .manage(AppState { hub: hub.clone(), away: tracker.clone() })
-        .invoke_handler(tauri::generate_handler![ready, answer, open_session, dismiss, close_list, resize])
+        .invoke_handler(tauri::generate_handler![ready, answer, open_session, dismiss, close_list, resize, hide])
         .setup(move |app| {
             let handle = app.handle().clone();
             if let Some(w) = panel(&handle) {

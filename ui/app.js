@@ -103,10 +103,46 @@
     return r;
   }
 
+  var stage = document.getElementById('stage');
+  var shown = false;
+  var leaveTimer = 0;
+
+  // Plays one of the corner animations from its start.
+  function play(cls) {
+    card.classList.remove('entering', 'leaving');
+    void card.offsetWidth;
+    card.classList.add(cls);
+  }
+
+  // Tucks the card back into the corner, then lets Rust take the panel away.
+  function leave() {
+    // Already tucking in (busy sessions send idle snapshots all the time): its end hides the panel.
+    if (!shown && card.classList.contains('leaving')) return;
+    if (!shown) { call('hide'); return; }
+    shown = false;
+    play('leaving');
+    var done = function () {
+      clearTimeout(leaveTimer);
+      card.removeEventListener('animationend', done);
+      if (shown) return;
+      card.hidden = true;
+      card.textContent = '';
+      card.classList.remove('leaving');
+      call('hide');
+    };
+    card.addEventListener('animationend', done);
+    leaveTimer = setTimeout(done, 400); // in case the animation never ends (say, the panel is already gone)
+  }
+
   function render() {
+    if (snap.mode === 'hidden') { leave(); return; }
+    clearTimeout(leaveTimer);
     card.textContent = '';
-    if (snap.mode === 'hidden') { card.hidden = true; return; }
     card.hidden = false;
+    // No taller than the screen's free space, less the gap and the shadow's room: past that, the card scrolls.
+    if (screen.availHeight) document.documentElement.style.setProperty('--card-max', Math.min(600, screen.availHeight - 48) + 'px');
+    if (!shown || card.classList.contains('leaving')) play('entering');
+    shown = true;
     if (snap.mode === 'list' || snap.mode === 'welcome') {
       var head = el('div', 'head');
       var h = el('div', 'heading');
@@ -130,11 +166,13 @@
     }
     snap.items.forEach(function (item) { card.appendChild(row(item, snap.mode)); });
     requestAnimationFrame(function () {
-      call('resize', { height: Math.ceil(card.getBoundingClientRect().height) + 4 });
+      // offsetWidth/Height ignore the animation's transform: the size the stage will have once the card is out.
+      call('resize', { width: stage.offsetWidth, height: stage.offsetHeight });
     });
   }
 
   if (TAURI) {
+    TAURI.event.listen('edge', function (e) { document.body.classList.toggle('from-bottom', e.payload === 'bottom'); });
     TAURI.event.listen('snapshot', function (e) { snap = e.payload; render(); });
     call('ready');
     setInterval(function () { if (snap.mode !== 'hidden') render(); }, 30000);
@@ -154,9 +192,21 @@
       { sessionId: 'e', title: 'Notes app', status: 'finished', text: 'Claude finished', outcome: 'Added the export button.', line: '2h ago', fresh: false, at: now - 7200000, inApp: true, canOpen: true }] };
     samples.list = { mode: 'list', heading: 'Sessions', items: samples.ask.items.concat(samples.done.items, [{ sessionId: 'd', title: 'Notes app', status: 'working', text: 'Claude Code is working', at: now - 400000, inApp: true, canOpen: true }]) };
     var pick = (location.search.match(/s=(\w+)/) || [])[1] || 'ask';
-    document.body.style.background = '#3b4a6b';
-    document.body.style.padding = '12px';
-    snap = samples[pick] || samples.ask;
+    var bottom = /edge=bottom/.test(location.search);
+    // A pretend desktop: a taskbar along the top (or ?edge=bottom) and the panel in its corner. Click to replay.
+    document.body.classList.toggle('from-bottom', bottom);
+    document.body.style.cssText = 'background:#3b4a6b;height:100vh;';
+    var bar = el('div');
+    bar.style.cssText = 'position:fixed;left:0;right:0;height:48px;background:#1c1c1f;z-index:1;' + (bottom ? 'bottom:0' : 'top:0');
+    document.body.appendChild(bar);
+    stage.style.cssText = 'position:fixed;right:0;outline:1px dashed rgba(255,255,255,0.25);' + (bottom ? 'bottom:48px' : 'top:48px');
+    var sample = samples[pick] || samples.ask;
+    snap = sample;
     render();
+    document.addEventListener('click', function (ev) {
+      if (card.contains(ev.target)) return;
+      snap = snap.mode === 'hidden' ? sample : { mode: 'hidden', items: [] };
+      render();
+    });
   }
 })();

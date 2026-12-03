@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>PerchWin card lifecycle tests</title>
+  <link rel="stylesheet" href="../../ui/style.css">
+  <style>
+    body { background: #3b4a6b; }
+    #stage { position: fixed; top: 48px; right: 0; }
+    #report { position: fixed; left: 8px; top: 56px; width: 520px; font: 12px/1.5 Consolas, monospace; color: #fff; user-select: text; }
+    .pass { color: #3ddc84; } .fail { color: #ff6b6b; }
+  </style>
+</head>
+<body>
+  <!-- Same structure as ui/index.html. Serve the repo root (any static server) and open /tests/ui/lifecycle.html. -->
+  <div id="stage" class="stage">
+    <main id="card" class="card" hidden></main>
+  </div>
+  <div id="toast" class="toast" hidden></div>
+  <pre id="report">running…</pre>
+  <script>
+    // A stand-in for Tauri: records every command the page sends and lets the tests send events.
+    var calls = [];
+    var listeners = {};
+    window.__TAURI__ = {
+      core: { invoke: function (cmd, args) { calls.push({ cmd: cmd, args: args || {}, t: performance.now() }); return Promise.resolve(); } },
+      event: { listen: function (name, cb) { listeners[name] = cb; return Promise.resolve(function () {}); } },
+    };
+  </script>
+  <script src="../../ui/app.js"></script>
+  <script>
+    var card = document.getElementById('card');
+    var stage = document.getElementById('stage');
+    function emit(name, payload) { listeners[name]({ payload: payload }); }
+    function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    function count(cmd, since) { return calls.filter(function (c) { return c.cmd === cmd && c.t >= (since || 0); }).length; }
+    function last(cmd) { return calls.filter(function (c) { return c.cmd === cmd; }).pop(); }
+    function ended(max) {
+      return new Promise(function (r) {
+        var t = setTimeout(r, max);
+        card.addEventListener('animationend', function () { clearTimeout(t); r(); }, { once: true });
+      });
+    }
+    function gone() { return card.hidden && getComputedStyle(card).display === 'none' && card.childElementCount === 0; }
+
+    function item(id, extra) {
+      return Object.assign({ sessionId: id, title: 'Session ' + id, status: 'asking', text: 'Claude wants to run a command', at: Date.now(),
+        inApp: true, canOpen: true, ask: { id: 'r-' + id, kind: 'permission', title: 'Run', subject: 'npm test', answerable: true, options: [] } }, extra || {});
+    }
+    var ALERT = { mode: 'alert', items: [item('a')] };
+    var HIDDEN = { mode: 'hidden', items: [] };
+    function show() { emit('edge', 'top'); emit('snapshot', ALERT); }
+    async function settleHidden() { emit('snapshot', HIDDEN); await wait(500); }
+
+    var cases = [
+      ['F1 idle snapshot at startup leaves nothing on screen and asks to hide', async function () {
+        var t = performance.now();
+        emit('snapshot', HIDDEN);
+        await wait(50);
+        return gone() && count('hide', t) >= 1;
+      }],
+      ['F2 a card comes out of the corner and reports the panel size', async function () {
+        var t = performance.now();
+        show();
+        var entering = card.classList.contains('entering') && !card.hidden;
+        for (var i = 0; i < 50 && !(last('resize') && last('resize').t >= t); i++) await wait(20); // the first frame can be late
+        var r = last('resize');
+        await ended(3000); // a hidden or busy browser runs animations late and slow: wait for the end, not a fixed time
+        if (!entering) return 'did not start the corner animation';
+        if (!r || r.t < t) return 'never reported its size';
+        if (r.args.width !== stage.offsetWidth || r.args.height !== stage.offsetHeight)
+          return 'reported ' + r.args.width + 'x' + r.args.height + ', stage is ' + stage.offsetWidth + 'x' + stage.offsetHeight;
+        var tf = getComputedStyle(card).transform;
+        return tf === 'none' || tf === 'matrix(1, 0, 0, 1, 0, 0)' ? true : 'did not come to rest: ' + tf;
+      }],
+      ['F3 going idle tucks the card in first, then hides once, with no empty strip left', async function () {
+        var t = performance.now();
+        emit('snapshot', HIDDEN);
+        var midway = card.classList.contains('leaving') && !card.hidden && count('hide', t) === 0;
+        await wait(500);
+        return midway && gone() && count('hide', t) === 1;
+      }],
+      ['F4 a new card during the tuck-in stays up and never hides the panel', async function () {
+        show(); await wait(500);
+        var t = performance.now();
+        emit('snapshot', HIDDEN);
+        await wait(80);
+        show();
+        await wait(600);
+        var ok = !card.hidden && card.childElementCount > 0 && count('hide', t) === 0;
+        await settleHidden();
+        return ok;
+      }],
+      ['F5 more idle snapshots during the tuck-in (busy sessions) do not cut it short', async function () {
+        show(); await wait(500);
+        var t = performance.now();
+        emit('snapshot', HIDDEN);
+        await wait(40);
+        emit('snapshot', HIDDEN);
+        emit('snapshot', HIDDEN);
+        var early = count('hide', t);
+        await wait(500);
+        return early === 0 && gone() && count('hide', t) === 1;
+      }],
+      ['F6 a fresh snapshot while shown (the 30 s refresh) does not replay the animation', async function () {
+        show(); await wait(500);
+        var starts = 0;
+        var on = function () { starts++; };
+        card.addEventListener('animationstart', on);
+        emit('snapshot', ALERT);
+        await wait(100);
+        card.removeEventListener('animationstart', on);
+        await settleHidden();
+        return starts === 0;
+      }],
+      ['F7 rapid flapping ends in the last state it was told', async function () {
+        for (var i = 0; i < 20; i++) { emit('snapshot', i % 2 ? HIDDEN : ALERT); await wait(10); }
+        emit('snapshot', ALERT);
+        await wait(600);
+        var up = !card.hidden && card.childElementCount > 0;
+        for (i = 0; i < 20; i++) { emit('snapshot', i % 2 ? ALERT : HIDDEN); await wait(10); }
+        emit('snapshot', HIDDEN);
+        await wait(600);
+        return up && gone();
+      }],
+      ['F8 when no animation runs at all, the panel still hides (fallback timer)', async function () {
+        show(); await wait(500);
+        var st = document.createElement('style');
+        st.textContent = '.card.leaving { animation: none !important; }';
+        document.head.appendChild(st);
+        var t = performance.now();
+        emit('snapshot', HIDDEN);
+        await wait(550);
+        st.remove();
+        var h = calls.filter(function (c) { return c.cmd === 'hide' && c.t >= t; });
+        return gone() && h.length === 1 && h[0].t - t >= 350;
+      }],
+      ['F9 taskbar at the bottom: out of the bottom-right corner, and back to top after', async function () {
+        emit('edge', 'bottom'); emit('snapshot', ALERT);
+        var name = getComputedStyle(card).animationName;
+        await wait(500);
+        await settleHidden();
+        emit('edge', 'top');
+        return name === 'out-of-bottom-corner' && !document.body.classList.contains('from-bottom');
+      }],
+      ['F10 buttons cannot be clicked while the card tucks in', async function () {
+        show(); await wait(500);
+        var b = card.querySelector('button.b.primary');
+        var r = b.getBoundingClientRect();
+        emit('snapshot', HIDDEN);
+        await wait(20);
+        var hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        await wait(500);
+        return !card.contains(hit);
+      }],
+      ['F11 a long list stays inside the panel and scrolls', async function () {
+        var many = []; for (var i = 0; i < 30; i++) many.push(item('l' + i, { status: 'finished', ask: null, text: 'Claude finished' }));
+        emit('edge', 'top'); emit('snapshot', { mode: 'list', heading: 'Sessions', items: many });
+        await wait(500);
+        var r = last('resize');
+        var last_ = card.lastElementChild;
+        card.scrollTop = card.scrollHeight;
+        var lr = last_.getBoundingClientRect(), cr = card.getBoundingClientRect();
+        var reachable = lr.bottom <= cr.bottom + 1;
+        await settleHidden();
+        return r.args.height <= 640 && reachable;
+      }],
+    ];
+
+    (async function () {
+      await wait(100);
+      var out = [], pass = 0;
+      for (var i = 0; i < cases.length; i++) {
+        var ok = false, err = '';
+        try {
+          var res = await cases[i][1]();
+          ok = res === true;
+          if (typeof res === 'string') err = ' — ' + res;
+        } catch (e) { err = ' — ' + e; }
+        if (ok) pass++;
+        out.push((ok ? 'PASS ' : 'FAIL ') + cases[i][0] + err);
+      }
+      window.results = { pass: pass, total: cases.length, lines: out };
+      document.getElementById('report').innerHTML = out.map(function (l) {
+        return '<span class="' + (l.indexOf('PASS') === 0 ? 'pass' : 'fail') + '">' + l.replace(/</g, '&lt;') + '</span>';
+      }).join('\n') + '\n\n' + pass + ' / ' + cases.length + ' passed';
+    })();
+  </script>
+</body>
+</html>
