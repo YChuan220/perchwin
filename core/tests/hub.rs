@@ -421,7 +421,8 @@ fn always_allowing_is_noted_in_the_log() {
     let log = dir.path().join("perchwin.log");
     hub.log = Some(log.clone());
     let r = req("PermissionRequest", bash_with_offer("s1", npm_test_rule()));
-    let Decision::Hold { ask_id, .. } = hub.on_request(&r, 1_000) else { panic!("not held") };
+    // Keep the hook's end open: with it gone, the answer would be too late.
+    let Decision::Hold { ask_id, answer: _hook } = hub.on_request(&r, 1_000) else { panic!("not held") };
     hub.answer(&ask_id, "always", 2_000).unwrap();
     let text = std::fs::read_to_string(log).unwrap();
     assert!(text.contains("always allowed from the card: Bash(npm test *) (localSettings)"), "{text}");
