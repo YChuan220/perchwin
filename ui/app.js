@@ -206,6 +206,8 @@
   }
 
   var stage = document.getElementById('stage');
+  // The browser preview pretends to be on a 1080p screen at 125% (820 px free), whatever window it is drawn in.
+  var previewScreen = TAURI ? 0 : 820;
   var shown = false;
   var leaveTimer = 0;
 
@@ -354,9 +356,10 @@
     card.classList.remove('stacked');
     card.hidden = false;
     // No taller than the screen's free space, less the gap and the shadow's room: past that, the card scrolls.
-    if (screen.availHeight) document.documentElement.style.setProperty('--card-max', Math.min(600, screen.availHeight - 48) + 'px');
+    var avail = previewScreen || screen.availHeight;
+    if (avail) document.documentElement.style.setProperty('--card-max', Math.min(600, avail - 48) + 'px');
     // A spread-out stack takes at most half the screen, panel and all.
-    document.documentElement.style.setProperty('--half', Math.max(200, Math.round((screen.availHeight || 800) / 2) - 36) + 'px');
+    document.documentElement.style.setProperty('--half', Math.max(200, Math.round((avail || 800) / 2) - 36) + 'px');
     if (!shown || card.classList.contains('leaving')) play('entering');
     shown = true;
     if (snap.mode === 'list' || snap.mode === 'welcome') {
@@ -437,6 +440,9 @@
     document.body.appendChild(bar);
     stage.style.cssText = 'position:fixed;right:0;outline:1px dashed rgba(255,255,255,0.25);' + (bottom ? 'bottom:48px' : 'top:48px');
     var sample = samples[pick] || samples.ask;
+    // A stack can be shown spread into tabs (&fan=1) or laid out (&all=1), for screenshots without a mouse.
+    if (/[?&]fan=1/.test(location.search)) fanned = true;
+    if (/[?&]all=1/.test(location.search)) expanded = true;
     snap = sample;
     render();
     document.addEventListener('click', function (ev) {

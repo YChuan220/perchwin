@@ -16,6 +16,17 @@
   --button-hover: rgba(255, 255, 255, 0.18);
   --primary: #f2f2f3;
   --primary-text: #111113;
+
+  /* Corners and spacing follow one rule. A corner inside another shares its centre, so an inner radius is the outer
+     radius less the space between the two edges; for that to hold at every corner, each padding is the same on all
+     four sides. The space between two cards is the space between a card and the panel's edge: one channel, one width.
+       panel  24 radius, 8 padding  ->  card  16 radius, 10 padding  ->  button, code, field  6 radius */
+  --r-panel: 24px;
+  --pad-panel: 8px;
+  --r-card: calc(var(--r-panel) - var(--pad-panel));
+  --pad-card: 10px;
+  --r-control: calc(var(--r-card) - var(--pad-card));
+  --space: var(--pad-panel);
 }
 
 * { box-sizing: border-box; }
@@ -48,13 +59,13 @@ html, body {
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
   margin: 0;
-  padding: 10px;
-  border-radius: 18px;
+  padding: var(--pad-panel);
+  border-radius: var(--r-panel);
   background: var(--bg);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space);
   transform-origin: top right;
 }
 /* `display: flex` would otherwise beat the hidden attribute and leave an empty strip of card on screen. */
@@ -84,7 +95,10 @@ html, body {
 }
 @media (prefers-reduced-motion: reduce) { .card.entering, .card.leaving { animation-duration: 1ms; } }
 
-.head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 2px 6px; }
+/* The heading lines up with the text in the cards below; its button sits in the panel's corner, so it takes the
+   card's radius (a pill at this height). */
+.head { display: flex; align-items: center; justify-content: space-between; padding: 0 0 0 var(--pad-card); min-height: 28px; }
+.head button.b, .head .x { border-radius: var(--r-card); }
 .head h1 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text); }
 .heading { display: flex; align-items: baseline; gap: 8px; }
 .note { color: var(--faint); font-size: 12px; }
@@ -92,8 +106,8 @@ html, body {
 .item.old .title { color: var(--muted); }
 
 .item {
-  border-radius: 12px;
-  padding: 10px 12px;
+  border-radius: var(--r-card);
+  padding: var(--pad-card);
   background: var(--row);
   display: flex;
   flex-direction: column;
@@ -104,10 +118,10 @@ html, body {
 /* Several requests at once: a stack, like cards in a wallet. Each request becomes a card of its own; the card frame
    itself steps aside. Collapsed, the ones behind peek out under the front one; hovered, they spread into tabs; spread
    out ("+N ▾"), they are a list of up to half the screen with a blur at the bottom when more is below. */
-.card.stacked { background: none; box-shadow: none; padding: 0; overflow: visible; max-height: none; gap: 8px; }
-.card.stacked .item { background: var(--bg); border-radius: 16px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); }
+.card.stacked { background: none; box-shadow: none; padding: 0; overflow: visible; max-height: none; gap: var(--space); }
+.card.stacked .item { background: var(--bg); border-radius: var(--r-card); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); }
 .stack-wrap { position: relative; }
-.stack { position: relative; padding-bottom: calc(min(var(--n) - 1, 2) * 8px); }
+.stack { position: relative; padding-bottom: calc(min(var(--n) - 1, 2) * var(--space)); }
 .stack > .front { position: relative; z-index: 20; }
 .stack > .front.raise { animation: raise 240ms cubic-bezier(0.2, 0.9, 0.3, 1.1); }
 @keyframes raise { from { transform: translateY(12px) scale(0.95); } to { transform: none; } }
@@ -120,7 +134,7 @@ html, body {
   overflow: hidden;
   z-index: calc(19 - var(--k));
   transform-origin: bottom center;
-  transform: translateY(calc(min(var(--k), 3) * 8px)) scale(calc(1 - min(var(--k), 3) * 0.05));
+  transform: translateY(calc(min(var(--k), 3) * var(--space))) scale(calc(1 - min(var(--k), 3) * 0.05));
   opacity: clamp(0, calc(1.5 - var(--k) * 0.5), 1);
   transition: transform 220ms cubic-bezier(0.2, 0.9, 0.3, 1), height 220ms cubic-bezier(0.2, 0.9, 0.3, 1), opacity 160ms;
   cursor: pointer;
@@ -128,19 +142,20 @@ html, body {
 /* Behind the front card, a card is something to click, not something to answer. */
 .stack:not(.expanded) > .back * { pointer-events: none; }
 .stack:not(.fan):not(.expanded) > .back > * { visibility: hidden; }
-.stack.fan { padding-bottom: calc((var(--n) - 1) * 44px); }
+/* Tabs: a card's title row (its padding, a line, its padding), one channel apart. */
+.stack.fan { padding-bottom: calc((var(--n) - 1) * (38px + var(--space))); }
 .stack.fan > .back {
   height: 38px;
   opacity: 1;
   transform-origin: top center;
-  transform: translateY(calc(var(--front-h, 120px) + 6px + (var(--k) - 1) * 44px));
+  transform: translateY(calc(var(--front-h, 120px) + var(--space) + (var(--k) - 1) * (38px + var(--space))));
 }
 .stack.fan > .back > :not(.top) { visibility: hidden; }
 .stack.fan > .back:hover { background: #26262b; }
 .stack.expanded {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space);
   max-height: var(--half, 400px);
   overflow-y: auto;
   padding-bottom: 0;
@@ -149,6 +164,11 @@ html, body {
 }
 .stack.expanded > .back { position: relative; height: auto; transform: none; opacity: 1; z-index: auto; cursor: default; flex: none; }
 .stack.expanded > .front { flex: none; }
+/* The list clips what it scrolls with a card's corners, so a card cut off at the bottom still ends in a curve. The
+   shadow comes from the list as a whole: each card's own would be cut off at the list's sides. */
+.stack.expanded { border-radius: var(--r-card); }
+.stack.expanded > .item { box-shadow: none; }
+.stack-wrap:has(> .stack.expanded) { filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.35)); }
 /* Only a hint that more is below: you scroll to it. */
 .fade {
   position: absolute;
@@ -156,7 +176,7 @@ html, body {
   right: 0;
   bottom: 0;
   height: 56px;
-  border-radius: 0 0 16px 16px;
+  border-radius: 0 0 var(--r-card) var(--r-card);
   pointer-events: none;
   backdrop-filter: blur(6px);
   -webkit-mask-image: linear-gradient(transparent, #000 75%);
@@ -176,7 +196,7 @@ button.b.more { padding: 2px 8px; font-size: 11.5px; color: var(--muted); flex: 
 .ring.working { border-color: var(--work); }
 .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
 .age { color: var(--faint); font-size: 12px; flex: none; }
-.x { appearance: none; border: 0; background: none; color: var(--faint); font-size: 14px; line-height: 1; padding: 2px 4px; border-radius: 6px; }
+.x { appearance: none; border: 0; background: none; color: var(--faint); font-size: 14px; line-height: 1; padding: 2px 4px; border-radius: var(--r-control); }
 .x:hover { color: var(--text); background: var(--button); }
 
 .text { color: var(--muted); }
@@ -186,7 +206,7 @@ button.b.more { padding: 2px 8px; font-size: 11.5px; color: var(--muted); flex: 
   font: 12px/1.45 "Cascadia Mono", Consolas, ui-monospace, monospace;
   color: var(--text);
   background: rgba(0, 0, 0, 0.25);
-  border-radius: 8px;
+  border-radius: var(--r-control);
   padding: 6px 8px;
   white-space: pre-wrap;
   word-break: break-word;
@@ -216,7 +236,7 @@ button.b.quiet:hover { background: var(--button); color: var(--text); }
 button.b {
   appearance: none;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-control);
   padding: 5px 10px;
   font: 500 12px/1.2 inherit;
   font-family: inherit;
@@ -229,7 +249,7 @@ button.b.primary:hover { background: #fff; }
 button.b kbd { font: inherit; opacity: 0.55; margin-left: 4px; }
 button.b:disabled { opacity: 0.5; }
 
-.empty { color: var(--muted); padding: 10px 12px; }
+.empty { color: var(--muted); padding: var(--pad-card); }
 
 /* Your own answer ("Other…"): a quiet button after the choices, then a one-line box with Send. */
 button.b.other { background: none; color: var(--muted); }
@@ -242,7 +262,7 @@ input.reply {
   color: var(--text);
   background: rgba(0, 0, 0, 0.25);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 8px;
+  border-radius: var(--r-control);
   padding: 5px 8px;
   outline: none;
   user-select: text;
@@ -252,5 +272,5 @@ input.reply::placeholder { color: var(--faint); }
 
 .toast {
   position: fixed; left: 50%; bottom: 6px; transform: translateX(-50%);
-  background: #2a2a2e; color: var(--text); border-radius: 8px; padding: 4px 10px; font-size: 12px;
+  background: #2a2a2e; color: var(--text); border-radius: 999px; padding: 4px 12px; font-size: 12px;
 }

@@ -420,8 +420,8 @@
         var folded = !card.querySelector('.stack').classList.contains('fan');
         await settleHidden();
         if (!spread) return 'did not spread';
-        // Three cards: two tabs of 44px each instead of two 8px edges.
-        if (h1 - h0 !== 2 * 44 - 2 * 8) return 'panel ' + h0 + ' -> ' + h1;
+        // Three cards: two tabs of 38px plus an 8px channel each, instead of two 8px edges.
+        if (h1 - h0 !== 2 * (38 + 8) - 2 * 8) return 'panel ' + h0 + ' -> ' + h1;
         return folded && h2 === h0 ? true : 'folded ' + folded + ', panel back to ' + h2 + ' (was ' + h0 + ')';
       }],
       ['S4 clicking a card behind brings it to the front, and it stays there on the next snapshot', async function () {
@@ -505,6 +505,27 @@
         var res = st.classList.contains('expanded') || st.classList.contains('fan') ? 'still spread' : titleOf(fronts()[0]) !== 'Session s0' ? 'front ' + titleOf(fronts()[0]) : true;
         await settleHidden();
         return res;
+      }],
+      ['R1 corners nest: each inner radius is the outer radius less the padding between, paddings equal on all sides', async function () {
+        var px = function (e, p) { return parseFloat(getComputedStyle(e)[p]); };
+        var even = function (e) { var t = px(e, 'paddingTop'); return ['Right', 'Bottom', 'Left'].every(function (k) { return px(e, 'padding' + k) === t; }); };
+        emit('edge', 'top'); emit('snapshot', ALERT);
+        await wait(30);
+        var row = card.querySelector('.item'), btn = row.querySelector('.acts button.b'), code = row.querySelector('.subject');
+        var out = [];
+        if (!even(card) || !even(row)) out.push('uneven padding');
+        if (px(card, 'borderTopLeftRadius') - px(card, 'paddingTop') !== px(row, 'borderTopLeftRadius')) out.push('panel ' + px(card, 'borderTopLeftRadius') + ' - ' + px(card, 'paddingTop') + ' != card ' + px(row, 'borderTopLeftRadius'));
+        [btn, code].forEach(function (e) {
+          if (px(row, 'borderTopLeftRadius') - px(row, 'paddingTop') !== px(e, 'borderTopLeftRadius')) out.push(e.className + ' radius ' + px(e, 'borderTopLeftRadius'));
+        });
+        if (px(card, 'rowGap') !== px(card, 'paddingTop')) out.push('gap between cards ' + px(card, 'rowGap') + ' != panel padding ' + px(card, 'paddingTop'));
+        var cardR = px(row, 'borderTopLeftRadius'); // read before the stack replaces this card
+        emit('snapshot', stackOf(3));
+        await wait(30);
+        var cards = card.querySelectorAll('.stack > .item');
+        if ([].some.call(cards, function (c) { return px(c, 'borderTopLeftRadius') !== cardR; })) out.push('stacked cards have another radius');
+        await settleHidden();
+        return out.length ? out.join('; ') : true;
       }],
     ];
 
