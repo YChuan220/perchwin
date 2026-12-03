@@ -1,5 +1,5 @@
-//! The bits that need Windows itself: a panel that floats above everything and never takes the keyboard, and opening a
-//! folder in VS Code without a console window flashing up.
+//! The bits that need Windows itself: a panel that floats above everything and never takes the keyboard (except while
+//! you type an answer you clicked into), and opening a folder in VS Code without a console window flashing up.
 
 use tauri::WebviewWindow;
 
@@ -49,6 +49,44 @@ mod imp {
         }
     }
 
+    /// Lets the panel take the keyboard, for the text box you just clicked: it may be activated for now, and comes to
+    /// the front. Returns the window that had the keyboard (to give it back), and whether the panel got it.
+    ///
+    /// Windows only lets a program take the foreground when it received the last input; your click on the card counts,
+    /// which is why this happens only right after one.
+    pub fn take_keyboard(w: &WebviewWindow) -> (isize, bool) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+        let Some(h) = hwnd(w) else { return (0, w.set_focus().is_ok()) };
+        unsafe {
+            let prev = GetForegroundWindow();
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            SetWindowLongPtrW(h, GWL_EXSTYLE, ex & !(WS_EX_NOACTIVATE as isize));
+            // Tauri's own focus also moves it into the page; plain Win32 is the fallback.
+            let _ = w.set_focus();
+            if GetForegroundWindow() != h {
+                SetForegroundWindow(h);
+            }
+            let prev = if prev == h { std::ptr::null_mut() } else { prev };
+            (prev as isize, GetForegroundWindow() == h)
+        }
+    }
+
+    /// Back to a panel that never takes the keyboard, and the keyboard back to the window that had it (if it is still
+    /// there).
+    pub fn give_back_keyboard(w: &WebviewWindow, prev: isize) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindow, SetForegroundWindow};
+        let Some(h) = hwnd(w) else { return };
+        unsafe {
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE as isize);
+            let prev = prev as windows_sys::Win32::Foundation::HWND;
+            // Only when the panel still has it: if you clicked elsewhere meanwhile, that window keeps it.
+            if !prev.is_null() && IsWindow(prev) != 0 && GetForegroundWindow() == h {
+                SetForegroundWindow(prev);
+            }
+        }
+    }
+
     /// How long since your last key press or mouse move, in milliseconds. Needs no permission.
     pub fn idle_ms() -> u64 {
         use windows_sys::Win32::System::SystemInformation::GetTickCount;
@@ -95,6 +133,10 @@ mod imp {
     pub fn hide(w: &WebviewWindow) {
         let _ = w.hide();
     }
+    pub fn take_keyboard(w: &WebviewWindow) -> (isize, bool) {
+        (0, w.set_focus().is_ok())
+    }
+    pub fn give_back_keyboard(_: &WebviewWindow, _: isize) {}
     pub fn open_in_vscode(folder: &str) -> bool {
         std::process::Command::new("code").arg(folder).spawn().is_ok()
     }
@@ -114,6 +156,12 @@ pub fn show_quietly(w: &WebviewWindow) {
 }
 pub fn hide(w: &WebviewWindow) {
     imp::hide(w)
+}
+pub fn take_keyboard(w: &WebviewWindow) -> (isize, bool) {
+    imp::take_keyboard(w)
+}
+pub fn give_back_keyboard(w: &WebviewWindow, prev: isize) {
+    imp::give_back_keyboard(w, prev)
 }
 pub fn open_in_vscode(folder: &str) -> bool {
     imp::open_in_vscode(folder)

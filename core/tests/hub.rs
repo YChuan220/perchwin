@@ -1,6 +1,6 @@
 //! The hub and a whole hook connection: what is held, what is answered at once, and what reaches the hook.
 
-use perchwin_core::hub::{AnswerError, Decision, Hub, Mode, OpenTarget, ALERT_MS};
+use perchwin_core::hub::{AnswerError, Decision, Hub, Mode, OpenTarget, ALERT_MS, MAX_TYPED};
 use perchwin_core::live::Kind as Live;
 use perchwin_core::server::{read_answer, serve};
 use perchwin_core::wire::Request;
@@ -51,6 +51,77 @@ fn an_app_sessions_request_is_held_and_answered() {
     assert_eq!(hub.snapshot(2_000).mode, Mode::Hidden);
     assert_eq!(hub.answer(&ask_id, "allow", 2_000), Err(AnswerError::Unknown));
     assert_eq!(hub.open_target("s1"), Some(OpenTarget::Link("claude://code/continue?session=local_abc".into())));
+}
+
+fn question(session: &str) -> Value {
+    json!({"session_id": session, "cwd": r"C:\Users\felix\site", "tool_name": "AskUserQuestion", "tool_input": {"questions": [
+        {"question": "Which database?", "header": "DB", "multiSelect": false,
+         "options": [{"label": "Postgres", "description": ""}, {"label": "SQLite", "description": ""}]}]}})
+}
+
+#[test]
+fn a_typed_answer_goes_back_as_the_questions_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut hub = Hub::new(vec![app_list(dir.path(), "s1")]);
+    let Decision::Hold { ask_id, mut answer } = hub.on_request(&req("PermissionRequest", question("s1")), 1_000) else { panic!("not held") };
+
+    hub.answer_text(&ask_id, "  DuckDB, it is all reads  \n", 2_000).unwrap();
+    let body: Value = serde_json::from_slice(&answer.try_recv().unwrap()).unwrap();
+    let decision = &body["hookSpecificOutput"]["decision"];
+    assert_eq!(body["hookSpecificOutput"]["hookEventName"], "PermissionRequest");
+    assert_eq!(decision["behavior"], "allow");
+    assert_eq!(decision["updatedInput"]["answers"]["Which database?"], "DuckDB, it is all reads");
+    // The rest of the tool's input goes back as it came.
+    assert_eq!(decision["updatedInput"]["questions"][0]["header"], "DB");
+    assert_eq!(hub.snapshot(2_000).mode, Mode::Hidden);
+    assert_eq!(hub.answer_text(&ask_id, "again", 2_000), Err(AnswerError::Unknown));
+}
+
+#[test]
+fn typing_allow_or_deny_is_an_answer_not_a_decision() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut hub = Hub::new(vec![app_list(dir.path(), "s1")]);
+    let Decision::Hold { ask_id, mut answer } = hub.on_request(&req("PermissionRequest", question("s1")), 1) else { panic!() };
+    hub.answer_text(&ask_id, "deny", 2).unwrap();
+    let body: Value = serde_json::from_slice(&answer.try_recv().unwrap()).unwrap();
+    assert_eq!(body["hookSpecificOutput"]["decision"]["behavior"], "allow");
+    assert_eq!(body["hookSpecificOutput"]["decision"]["updatedInput"]["answers"]["Which database?"], "deny");
+}
+
+#[test]
+fn an_empty_or_overlong_typed_answer_is_refused_and_the_question_stays_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut hub = Hub::new(vec![app_list(dir.path(), "s1")]);
+    let Decision::Hold { ask_id, mut answer } = hub.on_request(&req("PermissionRequest", question("s1")), 1) else { panic!() };
+
+    assert_eq!(hub.answer_text(&ask_id, "   \n\t", 2), Err(AnswerError::Empty));
+    let long = "字".repeat(MAX_TYPED + 1);
+    assert_eq!(hub.answer_text(&ask_id, &long, 2), Err(AnswerError::TooLong));
+    assert!(answer.try_recv().is_err(), "nothing reached the hook");
+    assert!(hub.snapshot(2).items[0].ask.as_ref().unwrap().answerable);
+
+    // Exactly the limit, counted in characters rather than bytes, is fine.
+    hub.answer_text(&ask_id, &"字".repeat(MAX_TYPED), 3).unwrap();
+    assert!(answer.try_recv().is_ok());
+}
+
+#[test]
+fn a_permission_request_takes_no_typed_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut hub = Hub::new(vec![app_list(dir.path(), "s1")]);
+    let Decision::Hold { ask_id, mut answer } = hub.on_request(&req("PermissionRequest", bash("s1")), 1) else { panic!() };
+    assert_eq!(hub.answer_text(&ask_id, "allow", 2), Err(AnswerError::BadChoice));
+    assert!(answer.try_recv().is_err());
+    assert_eq!(hub.answer_text("no-such-request", "hi", 2), Err(AnswerError::Unknown));
+}
+
+#[test]
+fn a_typed_answer_after_the_app_answered_is_too_late() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut hub = Hub::new(vec![app_list(dir.path(), "s1")]);
+    let Decision::Hold { ask_id, answer } = hub.on_request(&req("PermissionRequest", question("s1")), 1) else { panic!() };
+    drop(answer);
+    assert_eq!(hub.answer_text(&ask_id, "SQLite please", 2), Err(AnswerError::TooLate));
 }
 
 #[test]

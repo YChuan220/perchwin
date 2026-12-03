@@ -13,9 +13,18 @@
 | 2026-12-03 | 「離開回來」卡片：預設離開 10 分鐘、只顯示沒看過的變化、簡報/全螢幕時延後 | v0.2.0 |
 | 2026-12-03 | 面板直接貼齊「工作列 × 螢幕邊緣」的角落，卡片從那道縫斜斜滑出、結束時縮回角落；沒有卡片時視窗完全隱藏 | 不再佔用螢幕；像從角落吐出來，而不是掉下來 |
 | 2026-12-03 | 面板的顯示 / 隱藏都直接走 Win32 `ShowWindow` | Tauri 沒看到我們用 Win32 顯示，它的 `hide()` 會當作已經隱藏而不做事 |
+| 2026-12-03 | 問題卡片加「Other…」可打字作答（選項 A）：只有按下 Other 或點輸入框後，面板才暫時拿掉 `WS_EX_NOACTIVATE` 拿鍵盤；送出、Esc、點別處就還回去（`SetForegroundWindow` 回原視窗） | 想在卡片上簡答，但維持「不主動搶焦點」 |
+| 2026-12-03 | 打字作答走獨立的 `Hub::answer_text`，不和 `answer` 共用 `choice` | 打「deny」或「allow」要被當成答案文字，不能變成拒絕 / 允許 |
+| 2026-12-03 | 打字答案先 trim；空白回 `Empty`，超過 2000 字元（以字元數計，不是位元組）回 `TooLong`，不偷偷截斷 | 截斷會無聲地弄丟使用者的內容 |
+| 2026-12-03 | 點別處只還鍵盤、保留已打的字；只有 Esc 才清掉 | 切去別的視窗複製東西時，不會弄丟草稿 |
+| 2026-12-03 | 中文等輸入法選字時按 Enter 不送出（`isComposing`） | 中文使用者用 Enter 選字 |
 
 ## 目前版本狀態
 
+- **v0.3.0**（branch `feat/card-text-answer`，從 `feat/corner-card` 分出，尚未合併）
+  - 問題卡片的「Other…」→ 輸入框 + Send；Enter 送出、Esc 回到選項；送出時答案放進 hook 的 `updatedInput.answers`，和 app 的 Other 格式一樣
+  - 新的 Tauri 指令：`answer_text`、`take_keyboard`、`give_back_keyboard`；問題在 app 裡被答掉、卡片收起時，Rust 自己把鍵盤還回去
+  - 新卡片快照（30 秒重新整理、其他 session 有變化）不會吃掉正在打的字、焦點和游標位置
 - **v0.2.1**（branch `feat/corner-card`，尚未合併）
   - 修正：沒有 session 時右上角殘留一條黑色長條（`.card { display: flex }` 蓋過 `[hidden]`，加上 Tauri `hide()` 沒有真的隱藏視窗）
   - 卡片從右上角縫隙滑出（380ms，略帶回彈）、收回（200ms）後才隱藏視窗；工作列在下方時改從右下角
@@ -47,8 +56,15 @@
   Rust 端靜態檢查：`hide` 會再確認 hub 是 Hidden 才隱藏；同步 command 與 `push` 都在主執行緒，不會互相穿插。
   **剩餘風險**（只能實機測）：Rust 編譯、WebView2 透明區域是否真的被裁切；卡片顯示時，左側 20px、下方 24px 的透明陰影區仍會擋點擊；網頁當掉時面板不會自己隱藏。
 
+- 2026-12-03 v0.3.0 打字作答測試：
+  - core：`core/tests/hub.rs` 新增 5 個測試（打字答案放進 `updatedInput.answers` 且去掉前後空白；打「deny」仍是答案；空白 / 超過 2000 字被拒、問題保持開著；權限請求不收文字；app 已答完回 `TooLate`）。**本機沒有 Rust，尚未執行，要等 CI**
+  - UI：`tests/ui/lifecycle.html` 新增 T1–T11，連同 F1–F11 在 Chromium 連跑 3 次皆 22/22（Other 才拿鍵盤、Enter 送出 trim 後的字、Esc 還鍵盤、重新整理保留文字 / 焦點 / 游標、卡片收起或在 app 答完時還鍵盤、輸入法選字的 Enter 不送出、空白不送、Rust 拒絕時保留文字、點別處還鍵盤但保留草稿、Windows 不給鍵盤時提示）
+  - 測試環境注意：預覽面板隱藏時 `document.hasFocus()` 為 false，`.blur()` 不觸發事件，所以 T10 直接派送 blur 事件
+
 ## 待確認
 
+- **v0.3.0：Claude Code 是否接受「不在選項裡」的答案**（hook 的 `updatedInput.answers`）。目前是從格式推論（app 的 Other 也是這樣送），要在 Windows 上實測
+- v0.3.0：按 Other 後面板真的拿到鍵盤（`SetForegroundWindow` 的前景鎖規則）、WebView2 裡的輸入框能打字（含中文輸入法）、送出 / Esc / 點別處後焦點回到原本的視窗
 - v0.2.1：Windows 實機上卡片收回後視窗真的消失、不再擋住滑鼠點擊；動畫在 WebView2 是否順暢
 - v0.2.0 在 Windows 編譯與自動 Release
 - `claude://` 能否叫出 MSIX 版 Claude app
@@ -57,4 +73,5 @@
 ## 下一步
 
 - README 示範 GIF（可用 `ui/index.html` 預覽頁錄）
+- 一次問好幾題、可複選的問題卡片（目前仍只能在 app 裡答）
 - 回覆功能、Codex / Cursor 支援、鍵盤操作

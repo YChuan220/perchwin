@@ -58,6 +58,82 @@
     call('open_session', { sessionId: item.sessionId }).catch(function (e) { toast(String(e)); });
   }
 
+  // Typing your own answer to a question ("Other…"). The panel never takes the keyboard by itself: only when you click
+  // Other or the box, and it hands it back when you send, press Esc or click away. What you typed survives new snapshots.
+  var MAX_TYPED = 2000; // hub::MAX_TYPED
+  var typing = null; // { askId, text } while the box is open
+  var kbd = false; // the panel has the keyboard
+  var rebuilding = false; // render() is replacing the box: its blur is not you clicking away
+
+  function takeKeyboard(then) {
+    kbd = true;
+    call('take_keyboard').then(function (got) {
+      if (got === false) toast('Click the box to type');
+      if (then) then();
+    }, function () { if (then) then(); });
+  }
+
+  function giveBackKeyboard() {
+    if (!kbd) return;
+    kbd = false;
+    call('give_back_keyboard');
+  }
+
+  function replyBox() {
+    return card.querySelector('input.reply');
+  }
+
+  function startTyping(ask) {
+    typing = { askId: ask.id, text: '' };
+    takeKeyboard(function () {
+      render();
+      var box = replyBox();
+      if (box) box.focus();
+    });
+  }
+
+  function stopTyping() {
+    typing = null;
+    giveBackKeyboard();
+    render();
+  }
+
+  function sendTyped(ask, b) {
+    var text = (typing && typing.text || '').trim();
+    if (!text) { toast('Type an answer first'); return; }
+    if (busy[ask.id]) return;
+    busy[ask.id] = true;
+    if (b) b.disabled = true;
+    call('answer_text', { askId: ask.id, text: text })
+      .then(function () { typing = null; kbd = false; }) // Rust gave the keyboard back with the answer
+      .catch(function (e) { toast(String(e)); if (b) b.disabled = false; })
+      .finally(function () { delete busy[ask.id]; });
+  }
+
+  function answerBox(ask) {
+    var acts = el('div', 'acts answer');
+    var box = el('input', 'reply');
+    box.type = 'text';
+    box.maxLength = MAX_TYPED;
+    box.placeholder = 'Your answer';
+    box.value = typing.text;
+    box.setAttribute('aria-label', 'Your answer');
+    var send = button('Send', 'primary', null, function (b) { sendTyped(ask, b); });
+    box.addEventListener('input', function () { typing.text = box.value; });
+    // Clicking back into the box after clicking away takes the keyboard again.
+    box.addEventListener('mousedown', function () { if (!kbd) takeKeyboard(); });
+    box.addEventListener('blur', function () { if (!rebuilding) giveBackKeyboard(); });
+    box.addEventListener('keydown', function (ev) {
+      // Enter while an input method (Chinese, Japanese…) is composing picks a candidate: not a send.
+      if (ev.isComposing || ev.keyCode === 229) return;
+      if (ev.key === 'Enter') { ev.preventDefault(); sendTyped(ask, send); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); stopTyping(); }
+    });
+    acts.appendChild(box);
+    acts.appendChild(send);
+    return acts;
+  }
+
   function row(item, mode) {
     var inList = mode === 'list';
     var welcome = mode === 'welcome';
@@ -84,11 +160,16 @@
 
     if (!inList) {
       var acts = el('div', 'acts');
-      if (ask && ask.answerable && ask.kind === 'question') {
+      if (ask && ask.answerable && ask.kind === 'question' && typing && typing.askId === ask.id) {
+        acts = answerBox(ask);
+      } else if (ask && ask.answerable && ask.kind === 'question') {
         acts.className = 'acts choices';
         ask.options.forEach(function (o, i) {
           acts.appendChild(button(o, i === 0 ? 'primary' : '', null, function (b) { answer(ask, o, b); }));
         });
+        var other = button('Other…', 'other', null, function () { startTyping(ask); });
+        other.title = 'Type your own answer';
+        acts.appendChild(other);
       } else if (ask && ask.answerable) {
         acts.appendChild(button('Deny', '', null, function (b) { answer(ask, 'deny', b); }));
         acts.appendChild(button('Allow', 'primary', null, function (b) { answer(ask, 'allow', b); }));
@@ -134,9 +215,25 @@
     leaveTimer = setTimeout(done, 400); // in case the animation never ends (say, the panel is already gone)
   }
 
+  // Whether this snapshot still has the question you are typing an answer to.
+  function stillAsked(askId) {
+    return snap.mode !== 'hidden' && snap.items.some(function (i) {
+      return i.ask && i.ask.id === askId && i.ask.answerable && i.ask.kind === 'question';
+    });
+  }
+
   function render() {
+    if (typing && !stillAsked(typing.askId)) {
+      // Answered in the app, or gone: the box goes, and so does the keyboard.
+      typing = null;
+      giveBackKeyboard();
+    }
     if (snap.mode === 'hidden') { leave(); return; }
     clearTimeout(leaveTimer);
+    // Rebuilding replaces the box: keep the caret where it was if you were typing.
+    var old = replyBox();
+    var caret = old && document.activeElement === old ? [old.selectionStart, old.selectionEnd] : null;
+    rebuilding = true;
     card.textContent = '';
     card.hidden = false;
     // No taller than the screen's free space, less the gap and the shadow's room: past that, the card scrolls.
@@ -165,6 +262,12 @@
       }
     }
     snap.items.forEach(function (item) { card.appendChild(row(item, snap.mode)); });
+    var box = replyBox();
+    if (box && caret) {
+      box.focus();
+      box.setSelectionRange(caret[0], caret[1]);
+    }
+    rebuilding = false;
     requestAnimationFrame(function () {
       // offsetWidth/Height ignore the animation's transform: the size the stage will have once the card is out.
       call('resize', { width: stage.offsetWidth, height: stage.offsetHeight });

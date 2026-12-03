@@ -22,8 +22,13 @@
     // A stand-in for Tauri: records every command the page sends and lets the tests send events.
     var calls = [];
     var listeners = {};
+    // What Rust answers, per command; a test can swap one (say, to make answer_text fail).
+    var replies = { take_keyboard: function () { return Promise.resolve(true); } };
     window.__TAURI__ = {
-      core: { invoke: function (cmd, args) { calls.push({ cmd: cmd, args: args || {}, t: performance.now() }); return Promise.resolve(); } },
+      core: { invoke: function (cmd, args) {
+        calls.push({ cmd: cmd, args: args || {}, t: performance.now() });
+        return replies[cmd] ? replies[cmd](args) : Promise.resolve();
+      } },
       event: { listen: function (name, cb) { listeners[name] = cb; return Promise.resolve(function () {}); } },
     };
   </script>
@@ -51,6 +56,21 @@
     var HIDDEN = { mode: 'hidden', items: [] };
     function show() { emit('edge', 'top'); emit('snapshot', ALERT); }
     async function settleHidden() { emit('snapshot', HIDDEN); await wait(500); }
+
+    // A question, for typing your own answer.
+    var QUESTION = { mode: 'alert', items: [item('q', { text: 'Claude asked you something',
+      ask: { id: 'r-q', kind: 'question', title: 'Asked', subject: 'Which database?', answerable: true, options: ['Postgres', 'SQLite'] } })] };
+    function box() { return card.querySelector('input.reply'); }
+    function key(name, extra) {
+      box().dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: name, bubbles: true, cancelable: true }, extra || {})));
+    }
+    function typeIn(text) { var b = box(); b.value = text; b.dispatchEvent(new Event('input', { bubbles: true })); }
+    async function openBox() {
+      emit('edge', 'top'); emit('snapshot', QUESTION);
+      await wait(50);
+      card.querySelector('button.other').click();
+      for (var i = 0; i < 25 && !box(); i++) await wait(20);
+    }
 
     var cases = [
       ['F1 idle snapshot at startup leaves nothing on screen and asks to hide', async function () {
@@ -164,6 +184,147 @@
         var reachable = lr.bottom <= cr.bottom + 1;
         await settleHidden();
         return r.args.height <= 640 && reachable;
+      }],
+
+      // Typing your own answer ("Other…").
+      ['T1 Other… takes the keyboard and opens a focused box, choices still there before it', async function () {
+        var t = performance.now();
+        emit('edge', 'top'); emit('snapshot', QUESTION);
+        await wait(50);
+        var labels = [].map.call(card.querySelectorAll('.acts button'), function (b) { return b.textContent; }).join('|');
+        if (labels !== 'Postgres|SQLite|Other…') return 'buttons were ' + labels;
+        if (count('take_keyboard', t)) return 'took the keyboard before any click';
+        card.querySelector('button.other').click();
+        for (var i = 0; i < 25 && !box(); i++) await wait(20);
+        if (!box()) return 'no box';
+        if (count('take_keyboard', t) !== 1) return 'take_keyboard called ' + count('take_keyboard', t) + ' times';
+        if (document.activeElement !== box()) return 'box not focused';
+        if (box().maxLength !== 2000) return 'maxLength ' + box().maxLength;
+        return true;
+      }],
+      ['T2 Enter sends the trimmed text as answer_text, then the card goes when Rust says so', async function () {
+        var t = performance.now();
+        typeIn('  DuckDB, it is all reads  ');
+        key('Enter');
+        await wait(30);
+        var a = last('answer_text');
+        if (!a || a.t < t) return 'answer_text not sent';
+        if (a.args.askId !== 'r-q' || a.args.text !== 'DuckDB, it is all reads') return 'sent ' + JSON.stringify(a.args);
+        if (count('answer', t)) return 'also sent a choice';
+        await settleHidden();
+        return gone() ? true : 'card stayed';
+      }],
+      ['T3 Esc closes the box, gives the keyboard back, and brings the choices back', async function () {
+        await openBox();
+        var t = performance.now();
+        typeIn('never mind');
+        key('Escape');
+        await wait(30);
+        var ok = !box() && count('give_back_keyboard', t) === 1 && card.querySelector('button.other') && count('answer_text', t) === 0;
+        // Opening it again starts empty.
+        card.querySelector('button.other').click();
+        for (var i = 0; i < 25 && !box(); i++) await wait(20);
+        var fresh = box() && box().value === '';
+        key('Escape'); await wait(20);
+        await settleHidden();
+        return ok && fresh ? true : 'esc ' + !!ok + ', reopened empty ' + !!fresh;
+      }],
+      ['T4 a new snapshot of the same question (the 30 s refresh) keeps the text, focus and caret', async function () {
+        await openBox();
+        typeIn('Postgres, but');
+        box().setSelectionRange(8, 8);
+        var t = performance.now();
+        emit('snapshot', QUESTION);
+        await wait(30);
+        var b = box();
+        var res = !b ? 'box gone' : b.value !== 'Postgres, but' ? 'text now ' + b.value
+          : document.activeElement !== b ? 'focus lost' : b.selectionStart !== 8 ? 'caret at ' + b.selectionStart
+          : count('give_back_keyboard', t) ? 'gave the keyboard back on refresh' : true;
+        key('Escape'); await wait(20);
+        await settleHidden();
+        return res;
+      }],
+      ['T5 the card going away while you type gives the keyboard back', async function () {
+        await openBox();
+        typeIn('half an answer');
+        var t = performance.now();
+        emit('snapshot', HIDDEN);
+        await wait(500);
+        return gone() && count('give_back_keyboard', t) === 1 ? true : 'give_back_keyboard x' + count('give_back_keyboard', t);
+      }],
+      ['T6 answered in the app while you type: the box goes, other sessions stay, keyboard back', async function () {
+        await openBox();
+        typeIn('too slow');
+        var t = performance.now();
+        emit('snapshot', { mode: 'alert', items: [item('z', { status: 'finished', ask: null, text: 'Claude finished' })] });
+        await wait(30);
+        var res = box() ? 'box still there' : count('give_back_keyboard', t) !== 1 ? 'keyboard not given back' : card.childElementCount !== 1 ? 'other session gone' : true;
+        await settleHidden();
+        return res;
+      }],
+      ['T7 Enter while an input method is composing (中文) picks a candidate, does not send', async function () {
+        await openBox();
+        typeIn('用 Postgres');
+        var t = performance.now();
+        key('Enter', { isComposing: true });
+        await wait(30);
+        var res = count('answer_text', t) === 0 && box() ? true : 'sent mid-composition';
+        key('Escape'); await wait(20);
+        await settleHidden();
+        return res;
+      }],
+      ['T8 an empty answer is not sent and says why', async function () {
+        await openBox();
+        typeIn('   ');
+        var t = performance.now();
+        key('Enter');
+        await wait(30);
+        var toast = document.getElementById('toast');
+        var res = count('answer_text', t) ? 'sent an empty answer' : toast.hidden ? 'no hint shown' : box() ? true : 'box closed';
+        key('Escape'); await wait(20);
+        await settleHidden();
+        return res;
+      }],
+      ['T9 when Rust refuses the answer, the hint shows and what you typed stays', async function () {
+        replies.answer_text = function () { return Promise.reject('Keep it under 2000 characters'); };
+        await openBox();
+        typeIn('a long story');
+        key('Enter');
+        await wait(50);
+        delete replies.answer_text;
+        var toast = document.getElementById('toast');
+        var send = card.querySelector('.acts.answer button');
+        var res = toast.hidden || toast.textContent.indexOf('2000') < 0 ? 'hint was ' + toast.textContent
+          : !box() || box().value !== 'a long story' ? 'text lost' : send.disabled ? 'Send stuck disabled' : true;
+        key('Escape'); await wait(20);
+        await settleHidden();
+        return res;
+      }],
+      ['T10 clicking away gives the keyboard back but keeps the text; clicking the box takes it again', async function () {
+        await openBox();
+        typeIn('draft');
+        var t = performance.now();
+        // A browser tab without the system's focus fires no blur for .blur(): send the event the way Windows would.
+        box().dispatchEvent(new FocusEvent('blur'));
+        await wait(20);
+        var away = count('give_back_keyboard', t) === 1 && box() && box().value === 'draft';
+        box().dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        await wait(20);
+        var back = count('take_keyboard', t) === 1;
+        key('Escape'); await wait(20);
+        await settleHidden();
+        return away && back ? true : 'away ' + !!away + ', back ' + back;
+      }],
+      ['T11 Windows keeps the keyboard elsewhere: the box opens and says to click it', async function () {
+        replies.take_keyboard = function () { return Promise.resolve(false); };
+        await openBox();
+        await wait(20);
+        replies.take_keyboard = function () { return Promise.resolve(true); };
+        var toast = document.getElementById('toast');
+        var res = !box() ? 'no box' : toast.hidden || toast.textContent.indexOf('Click the box') < 0 ? 'hint was ' + toast.textContent : true;
+        key('Escape'); await wait(20);
+        await settleHidden();
+        return res;
       }],
     ];
 

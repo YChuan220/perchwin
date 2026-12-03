@@ -11,6 +11,9 @@ An unofficial Windows port of [Perch](https://github.com/asafofer/perch), the ma
 - **Answer from the card.** When a Claude app (Code tab) session asks to run a command or asks you a question, a card slides
   out of the corner at the taskbar's right end, where Windows shows notifications (below the taskbar when it is at the top), with **Allow / Deny** or the choices. The app's own prompt stays up too; whichever you answer first wins.
   When nothing needs you, the card tucks back into the corner and PerchWin takes no room on screen.
+- **Type your own answer.** A question card also has **Other…**: click it, type, press <kbd>Enter</kbd> (or
+  <kbd>Esc</kbd> to go back to the choices). Only then does PerchWin take the keyboard, and it hands it back to the
+  window you were in as soon as you send, cancel or click away.
 - **Jump back.** One click opens the session in the Claude app, or its folder in VS Code for a terminal session.
 - **While you were away.** Step away for a while (10 min by default) and, when you are back, one card says what each
   session did meanwhile: what finished and when, what is still waiting on you (answer it right there), with Pick up to
@@ -58,8 +61,8 @@ flowchart LR
 Set the version in `Cargo.toml` and `app/tauri.conf.json`, commit, then push a tag with the same number:
 
 ```powershell
-git tag v0.2.1
-git push origin v0.2.1
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
 GitHub Actions builds the installer and publishes it as a release. A tag that does not match the version stops the build.

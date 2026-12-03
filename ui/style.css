@@ -150,6 +150,25 @@ button.b:disabled { opacity: 0.5; }
 
 .empty { color: var(--muted); padding: 10px 12px; }
 
+/* Your own answer ("Other…"): a quiet button after the choices, then a one-line box with Send. */
+button.b.other { background: none; color: var(--muted); }
+button.b.other:hover { background: var(--button); color: var(--text); }
+.acts.answer { justify-content: stretch; flex-wrap: nowrap; }
+input.reply {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: var(--text);
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  padding: 5px 8px;
+  outline: none;
+  user-select: text;
+}
+input.reply:focus { border-color: rgba(255, 255, 255, 0.35); }
+input.reply::placeholder { color: var(--faint); }
+
 .toast {
   position: fixed; left: 50%; bottom: 6px; transform: translateX(-50%);
   background: #2a2a2e; color: var(--text); border-radius: 8px; padding: 4px 10px; font-size: 12px;

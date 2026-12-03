@@ -4,7 +4,8 @@
 use crate::platform;
 use perchwin_core::away::{self, AwayTracker};
 use perchwin_core::desktop;
-use perchwin_core::hub::{AnswerError, Hub, Mode, OpenTarget};
+use perchwin_core::ask::AskKind;
+use perchwin_core::hub::{self, AnswerError, Hub, Mode, OpenTarget};
 use perchwin_core::install;
 use perchwin_core::now_ms;
 use perchwin_core::place;
@@ -19,6 +20,8 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 struct AppState {
     hub: Arc<Mutex<Hub>>,
     away: Arc<Mutex<AwayTracker>>,
+    /// While you type on the card: the window that had the keyboard before (a raw HWND, 0 for none).
+    keyboard: Mutex<Option<isize>>,
 }
 
 /// What you set from the tray, kept in `%LOCALAPPDATA%\PerchWin\settings.json`.
@@ -87,6 +90,11 @@ fn panel(app: &AppHandle) -> Option<WebviewWindow> {
 fn push(app: &AppHandle) {
     let snap = app.state::<AppState>().hub.lock().unwrap().snapshot(now_ms());
     let Some(w) = panel(app) else { return };
+    // Typing an answer, and its question is gone (answered in the app, or the session ended): hand the keyboard back.
+    let open_question = snap.items.iter().any(|i| i.ask.as_ref().is_some_and(|a| a.answerable && a.kind == AskKind::Question));
+    if !open_question {
+        release_keyboard(app);
+    }
     if snap.mode != Mode::Hidden {
         // Which corner the card comes out of: the top one when the taskbar is at the top, else the bottom one.
         let from_top = place(&w, None);
@@ -139,15 +147,67 @@ fn ready(app: AppHandle) {
     push(&app);
 }
 
+fn answer_error(e: AnswerError) -> String {
+    match e {
+        AnswerError::TooLate => "Already answered in Claude".into(),
+        AnswerError::Unknown => "That request is no longer open".into(),
+        AnswerError::BadChoice => "Not a choice for this request".into(),
+        AnswerError::Empty => "Type an answer first".into(),
+        AnswerError::TooLong => format!("Keep it under {} characters", hub::MAX_TYPED),
+    }
+}
+
 #[tauri::command]
 fn answer(app: AppHandle, state: State<AppState>, ask_id: String, choice: String) -> Result<(), String> {
     let r = state.hub.lock().unwrap().answer(&ask_id, &choice, now_ms());
     push(&app);
-    r.map_err(|e| match e {
-        AnswerError::TooLate => "Already answered in Claude".into(),
-        AnswerError::Unknown => "That request is no longer open".into(),
-        AnswerError::BadChoice => "Not a choice for this request".into(),
-    })
+    r.map_err(answer_error)
+}
+
+/// Your own answer to a question, typed on the card.
+#[tauri::command]
+fn answer_text(app: AppHandle, state: State<AppState>, ask_id: String, text: String) -> Result<(), String> {
+    let r = state.hub.lock().unwrap().answer_text(&ask_id, &text, now_ms());
+    if !matches!(r, Err(AnswerError::Empty) | Err(AnswerError::TooLong)) {
+        // Sent, or there is nothing left to answer: either way the box is done with the keyboard.
+        release_keyboard(&app);
+    }
+    push(&app);
+    r.map_err(answer_error)
+}
+
+/// You clicked into the card's text box: the panel takes the keyboard until you send, cancel or click away. False when
+/// Windows kept it elsewhere (a click on the box then takes it, as the panel can now be activated).
+#[tauri::command]
+fn take_keyboard(app: AppHandle, state: State<AppState>) -> bool {
+    let Some(w) = panel(&app) else { return false };
+    // No lock held while Windows moves focus: activation sends messages that could land back in `push`.
+    let (prev, got) = platform::take_keyboard(&w);
+    {
+        // A second call (a click back into the box) keeps the window to return to from the first.
+        let mut held = state.keyboard.lock().unwrap();
+        if held.is_none() {
+            *held = Some(prev);
+        }
+    }
+    if !got {
+        state.hub.lock().unwrap().note("the card's text box asked for the keyboard; Windows kept it elsewhere");
+    }
+    got
+}
+
+#[tauri::command]
+fn give_back_keyboard(app: AppHandle) {
+    release_keyboard(&app);
+}
+
+/// The panel goes back to never taking the keyboard, and the window that had it gets it back.
+fn release_keyboard(app: &AppHandle) {
+    let taken = app.state::<AppState>().keyboard.lock().unwrap().take();
+    let Some(prev) = taken else { return };
+    if let Some(w) = panel(app) {
+        platform::give_back_keyboard(&w, prev);
+    }
 }
 
 #[tauri::command]
@@ -346,8 +406,8 @@ pub fn run() {
                 })
                 .build(),
         )
-        .manage(AppState { hub: hub.clone(), away: tracker.clone() })
-        .invoke_handler(tauri::generate_handler![ready, answer, open_session, dismiss, close_list, resize, hide])
+        .manage(AppState { hub: hub.clone(), away: tracker.clone(), keyboard: Mutex::new(None) })
+        .invoke_handler(tauri::generate_handler![ready, answer, open_session, dismiss, close_list, resize, hide, answer_text, take_keyboard, give_back_keyboard])
         .setup(move |app| {
             let handle = app.handle().clone();
             if let Some(w) = panel(&handle) {

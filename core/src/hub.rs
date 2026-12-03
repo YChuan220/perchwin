@@ -17,6 +17,8 @@ use tokio::sync::oneshot;
 
 /// How long a finished or failed session stays on the card by itself.
 pub const ALERT_MS: Millis = 9_000;
+/// The longest answer you can type on the card, in characters. The card's text box stops there too.
+pub const MAX_TYPED: usize = 2_000;
 /// The most sessions kept in memory.
 const MAX_SESSIONS: usize = 50;
 
@@ -48,8 +50,12 @@ pub enum Decision {
 pub enum AnswerError {
     /// No such request is open.
     Unknown,
-    /// Not a choice this request takes.
+    /// Not a choice this request takes (or a typed answer to something that is not a question).
     BadChoice,
+    /// A typed answer with nothing in it.
+    Empty,
+    /// A typed answer longer than `MAX_TYPED` characters.
+    TooLong,
     /// The hook is gone: answered in the app, or the session ended.
     TooLate,
 }
@@ -253,8 +259,34 @@ impl Hub {
             }
             (s.id.clone(), a.reply(choice))
         };
+        self.deliver(ask_id, &session_id, body, now)
+    }
+
+    /// You typed your own answer to a question on the card, as the app's "Other" takes one. Kept apart from `answer`
+    /// so typing "allow" or "deny" is an answer like any other, never a decision.
+    pub fn answer_text(&mut self, ask_id: &str, text: &str, now: Millis) -> Result<(), AnswerError> {
+        let text = text.trim();
+        let (session_id, body) = {
+            let (s, a) = self.find_ask(ask_id).ok_or(AnswerError::Unknown)?;
+            let q = match (a.kind, a.questions.first()) {
+                (AskKind::Question, Some(q)) => q,
+                _ => return Err(AnswerError::BadChoice),
+            };
+            if text.is_empty() {
+                return Err(AnswerError::Empty);
+            }
+            if text.chars().count() > MAX_TYPED {
+                return Err(AnswerError::TooLong);
+            }
+            (s.id.clone(), a.reply_answers(&[(q.text.clone(), text.to_string())]))
+        };
+        self.deliver(ask_id, &session_id, body, now)
+    }
+
+    /// Sends the reply to the hook that waits for it and settles the request.
+    fn deliver(&mut self, ask_id: &str, session_id: &str, body: Vec<u8>, now: Millis) -> Result<(), AnswerError> {
         let sent = self.held.remove(ask_id).map(|tx| tx.send(body).is_ok()).unwrap_or(false);
-        if let Some(s) = self.sessions.get_mut(&session_id) {
+        if let Some(s) = self.sessions.get_mut(session_id) {
             s.live.settle(ask_id, now);
             s.seen_at = now;
         }
