@@ -2,6 +2,7 @@
 //! Port of `Ask` in Perch's LiveStatus.swift.
 
 use crate::agent::Agent;
+use crate::always::Always;
 use crate::recap::{clip, file_name};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -44,12 +45,14 @@ pub struct Ask {
     pub helper: Option<String>,
     /// The tool's input, so an answer can be sent back with it.
     pub input: Value,
+    /// The "don't ask again" rule Claude Code offers for this request, when the card may pass it on.
+    pub always: Option<Always>,
 }
 
 /// Tools that run a command. `PowerShell` is Claude Code's shell tool on Windows.
 const SHELLS: [&str; 9] = ["Bash", "bash", "shell", "exec_command", "local_shell", "container.exec", "PowerShell", "powershell", "shell_command"];
 
-fn is_shell(tool: &str) -> bool {
+pub(crate) fn is_shell(tool: &str) -> bool {
     SHELLS.contains(&tool)
 }
 
@@ -113,6 +116,7 @@ impl Ask {
             via_pre_tool_use: false,
             helper: None,
             input,
+            always: None,
         }
     }
 
@@ -141,14 +145,17 @@ impl Ask {
         serde_json::to_vec(&out).unwrap_or_default()
     }
 
-    /// The hook reply that answers this request. `choice` is "allow", "deny", or, for a single question, an option label.
+    /// The hook reply that answers this request. `choice` is "allow", "always" (allow, and apply the rule Claude Code
+    /// offered so it does not ask again), "deny", or, for a single question, an option label.
     pub fn reply(&self, choice: &str) -> Vec<u8> {
         if self.kind == AskKind::Question && choice != "deny" {
             if let Some(q) = self.questions.first() {
                 return self.reply_answers(&[(q.text.clone(), choice.to_string())]);
             }
         }
-        let decision = if choice == "allow" {
+        let decision = if choice == "always" && self.always.is_some() {
+            json!({ "behavior": "allow", "updatedPermissions": self.always.as_ref().map(|a| a.updates.clone()) })
+        } else if choice == "allow" || choice == "always" {
             json!({ "behavior": "allow" })
         } else {
             json!({ "behavior": "deny", "message": "The user said no from PerchWin." })

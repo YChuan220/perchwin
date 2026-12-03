@@ -1,10 +1,11 @@
-//! The app: the card beside the taskbar, the tray icon, the shortcut, the pipe the hooks talk to, and noticing when you
-//! come back from a break.
+//! The app: the card that slides out of the corner beside the taskbar, the tray icon, the shortcut, the pipe the hooks
+//! talk to, and noticing when you come back from a break.
 
 use crate::platform;
 use perchwin_core::away::{self, AwayTracker};
 use perchwin_core::desktop;
-use perchwin_core::hub::{AnswerError, Hub, Mode, OpenTarget};
+use perchwin_core::ask::AskKind;
+use perchwin_core::hub::{self, AnswerError, Hub, Mode, OpenTarget};
 use perchwin_core::install;
 use perchwin_core::now_ms;
 use perchwin_core::place;
@@ -16,14 +17,11 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
-/// The panel's width. Its height follows the card (the page reports it).
-const WIDTH: f64 = 400.0;
-/// Space between the card and the taskbar and screen edge, as Windows leaves around its notifications.
-const MARGIN: f64 = 12.0;
-
 struct AppState {
     hub: Arc<Mutex<Hub>>,
     away: Arc<Mutex<AwayTracker>>,
+    /// While you type on the card: the window that had the keyboard before (a raw HWND, 0 for none).
+    keyboard: Mutex<Option<isize>>,
 }
 
 /// What you set from the tray, kept in `%LOCALAPPDATA%\PerchWin\settings.json`.
@@ -87,31 +85,41 @@ fn panel(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("panel")
 }
 
-/// Sends the page what to draw, and shows or hides the panel to match.
+/// Sends the page what to draw and shows the panel when there is something. When there is nothing, the page first
+/// tucks the card back into the corner, then asks for `hide`.
 fn push(app: &AppHandle) {
     let snap = app.state::<AppState>().hub.lock().unwrap().snapshot(now_ms());
     let Some(w) = panel(app) else { return };
+    // Typing an answer, and its question is gone (answered in the app, or the session ended): hand the keyboard back.
+    let open_question = snap.items.iter().any(|i| i.ask.as_ref().is_some_and(|a| a.answerable && a.kind == AskKind::Question));
+    if !open_question {
+        release_keyboard(app);
+    }
+    if snap.mode != Mode::Hidden {
+        // Which corner the card comes out of: the top one when the taskbar is at the top, else the bottom one.
+        let from_top = place(&w, None);
+        let _ = w.emit("edge", if from_top { "top" } else { "bottom" });
+    }
     let _ = w.emit("snapshot", &snap);
-    if snap.mode == Mode::Hidden {
-        let _ = w.hide();
-    } else {
-        place(&w, None);
+    if snap.mode != Mode::Hidden {
         platform::show_quietly(&w);
     }
 }
 
-/// Beside the taskbar's right end on the main display, where Windows shows notifications. `size` is the panel's
-/// size when it has just been asked to change (the window may not report it yet).
-fn place(w: &WebviewWindow, size: Option<PhysicalSize<u32>>) {
-    let Ok(Some(m)) = w.primary_monitor() else { return };
-    let Some(size) = size.or_else(|| w.outer_size().ok()) else { return };
+/// Flush against the corner beside the taskbar's right end on the main display, where Windows shows notifications.
+/// The page keeps the gap around the card itself, so the panel's edges are the taskbar's edge and the screen's, and
+/// the card slides out of the seam between them. `size` is the panel's size when it has just been asked to change
+/// (the window may not report it yet). True when the taskbar is at the top.
+fn place(w: &WebviewWindow, size: Option<PhysicalSize<u32>>) -> bool {
+    let Ok(Some(m)) = w.primary_monitor() else { return true };
+    let Some(size) = size.or_else(|| w.outer_size().ok()) else { return true };
     let rect = |x: i32, y: i32, wd: u32, ht: u32| place::Rect { x, y, w: wd as i32, h: ht as i32 };
     let screen = rect(m.position().x, m.position().y, m.size().width, m.size().height);
     let wa = m.work_area();
     let work = rect(wa.position.x, wa.position.y, wa.size.width, wa.size.height);
-    let margin = (MARGIN * m.scale_factor()).round() as i32;
-    let (x, y) = place::corner(screen, work, size.width as i32, size.height as i32, margin);
+    let (x, y) = place::corner(screen, work, size.width as i32, size.height as i32, 0);
     let _ = w.set_position(PhysicalPosition::new(x, y));
+    place::taskbar(screen, work) == place::Taskbar::Top
 }
 
 fn toggle_list(app: &AppHandle) {
@@ -139,15 +147,67 @@ fn ready(app: AppHandle) {
     push(&app);
 }
 
+fn answer_error(e: AnswerError) -> String {
+    match e {
+        AnswerError::TooLate => "Already answered in Claude".into(),
+        AnswerError::Unknown => "That request is no longer open".into(),
+        AnswerError::BadChoice => "Not a choice for this request".into(),
+        AnswerError::Empty => "Type an answer first".into(),
+        AnswerError::TooLong => format!("Keep it under {} characters", hub::MAX_TYPED),
+    }
+}
+
 #[tauri::command]
 fn answer(app: AppHandle, state: State<AppState>, ask_id: String, choice: String) -> Result<(), String> {
     let r = state.hub.lock().unwrap().answer(&ask_id, &choice, now_ms());
     push(&app);
-    r.map_err(|e| match e {
-        AnswerError::TooLate => "Already answered in Claude".into(),
-        AnswerError::Unknown => "That request is no longer open".into(),
-        AnswerError::BadChoice => "Not a choice for this request".into(),
-    })
+    r.map_err(answer_error)
+}
+
+/// Your own answer to a question, typed on the card.
+#[tauri::command]
+fn answer_text(app: AppHandle, state: State<AppState>, ask_id: String, text: String) -> Result<(), String> {
+    let r = state.hub.lock().unwrap().answer_text(&ask_id, &text, now_ms());
+    if !matches!(r, Err(AnswerError::Empty) | Err(AnswerError::TooLong)) {
+        // Sent, or there is nothing left to answer: either way the box is done with the keyboard.
+        release_keyboard(&app);
+    }
+    push(&app);
+    r.map_err(answer_error)
+}
+
+/// You clicked into the card's text box: the panel takes the keyboard until you send, cancel or click away. False when
+/// Windows kept it elsewhere (a click on the box then takes it, as the panel can now be activated).
+#[tauri::command]
+fn take_keyboard(app: AppHandle, state: State<AppState>) -> bool {
+    let Some(w) = panel(&app) else { return false };
+    // No lock held while Windows moves focus: activation sends messages that could land back in `push`.
+    let (prev, got) = platform::take_keyboard(&w);
+    {
+        // A second call (a click back into the box) keeps the window to return to from the first.
+        let mut held = state.keyboard.lock().unwrap();
+        if held.is_none() {
+            *held = Some(prev);
+        }
+    }
+    if !got {
+        state.hub.lock().unwrap().note("the card's text box asked for the keyboard; Windows kept it elsewhere");
+    }
+    got
+}
+
+#[tauri::command]
+fn give_back_keyboard(app: AppHandle) {
+    release_keyboard(&app);
+}
+
+/// The panel goes back to never taking the keyboard, and the window that had it gets it back.
+fn release_keyboard(app: &AppHandle) {
+    let taken = app.state::<AppState>().keyboard.lock().unwrap().take();
+    let Some(prev) = taken else { return };
+    if let Some(w) = panel(app) {
+        platform::give_back_keyboard(&w, prev);
+    }
 }
 
 #[tauri::command]
@@ -182,13 +242,26 @@ fn close_list(app: AppHandle, state: State<AppState>) {
     push(&app);
 }
 
+/// The page's size for the card and the gap around it, in CSS pixels.
 #[tauri::command]
-fn resize(app: AppHandle, height: f64) {
+fn resize(app: AppHandle, width: f64, height: f64) {
     let Some(w) = panel(&app) else { return };
-    let logical = LogicalSize::new(WIDTH, height.clamp(40.0, 600.0));
+    // The page keeps itself within the screen (a spread-out stack takes up to half of it); this only stops nonsense.
+    let logical = LogicalSize::new(width.clamp(200.0, 640.0), height.clamp(40.0, 2000.0));
     let _ = w.set_size(logical);
     let scale = w.scale_factor().unwrap_or(1.0);
     place(&w, Some(logical.to_physical(scale)));
+}
+
+/// The card is back in its corner: take the panel off the screen, unless something came up meanwhile.
+#[tauri::command]
+fn hide(app: AppHandle, state: State<AppState>) {
+    if state.hub.lock().unwrap().snapshot(now_ms()).mode != Mode::Hidden {
+        return;
+    }
+    if let Some(w) = panel(&app) {
+        platform::hide(&w);
+    }
 }
 
 // The pipe.
@@ -334,8 +407,8 @@ pub fn run() {
                 })
                 .build(),
         )
-        .manage(AppState { hub: hub.clone(), away: tracker.clone() })
-        .invoke_handler(tauri::generate_handler![ready, answer, open_session, dismiss, close_list, resize])
+        .manage(AppState { hub: hub.clone(), away: tracker.clone(), keyboard: Mutex::new(None) })
+        .invoke_handler(tauri::generate_handler![ready, answer, open_session, dismiss, close_list, resize, hide, answer_text, take_keyboard, give_back_keyboard])
         .setup(move |app| {
             let handle = app.handle().clone();
             if let Some(w) = panel(&handle) {

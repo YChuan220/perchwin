@@ -9,7 +9,22 @@ An unofficial Windows port of [Perch](https://github.com/asafofer/perch), the ma
 
 - **Live status.** Claude Code tells PerchWin the moment a session starts working, finishes, fails or asks for permission.
 - **Answer from the card.** When a Claude app (Code tab) session asks to run a command or asks you a question, a card slides
-  in beside the taskbar's right end, where Windows shows notifications (below the taskbar when it is at the top), with **Allow / Deny** or the choices. The app's own prompt stays up too; whichever you answer first wins.
+  out of the corner at the taskbar's right end, where Windows shows notifications (below the taskbar when it is at the top), with **Allow / Deny** or the choices. The app's own prompt stays up too; whichever you answer first wins.
+  When nothing needs you, the card tucks back into the corner and PerchWin takes no room on screen.
+- **Type your own answer.** A question card also has **Other…**: click it, type, press <kbd>Enter</kbd> (or
+  <kbd>Esc</kbd> to go back to the choices). Only then does PerchWin take the keyboard, and it hands it back to the
+  window you were in as soon as you send, cancel or click away.
+- **Always allow.** When Claude Code offers its own "Yes, and don't ask again" rule for a request, the card shows that
+  rule and where it will be kept (say, `Bash(npm test *)` in this project, just for you) before you press **Always
+  allow**. PerchWin only passes Claude Code's rule on: it never changes the permission mode, never adds a folder, and
+  never lets a whole shell through (`Bash`, `Bash(*)`). Each rule you keep is written to the log. To take one back,
+  remove it from `.claude/settings.local.json` (or the settings file the card named), or use `/permissions` in a terminal.
+- **Several at once.** When more than one session waits on you, the cards pile up like cards in a wallet, newest on
+  top, and only one card at a time can be answered. Move the mouse onto the pile and it opens: the top card stays the one
+  to answer, and under it each card shows its title and what it wants, the pile running on past the bottom (scroll for
+  more). The card under the mouse rises a little; click it and it opens whole and becomes the one to answer, with the
+  newer cards stacked above it and the older ones below. The card you are typing in stays on top when another request
+  arrives.
 - **Jump back.** One click opens the session in the Claude app, or its folder in VS Code for a terminal session.
 - **While you were away.** Step away for a while (10 min by default) and, when you are back, one card says what each
   session did meanwhile: what finished and when, what is still waiting on you (answer it right there), with Pick up to
@@ -49,15 +64,16 @@ flowchart LR
   The same `perchwin.exe` is also the hook: run as `perchwin.exe hook <agent> <event>`, it forwards stdin to the pipe and
   prints the answer. No shell script, curl or Git Bash needed.
 - `ui/` is plain HTML, CSS and JS. Open `ui/index.html?s=ask` (or `question`, `done`, `list`) in a browser to see every
-  state with sample data.
+  state with sample data. Serve the repo root with any static server and open `tests/ui/lifecycle.html` to run the
+  card's show / tuck-in tests in a browser.
 
 ## Release a new version
 
 Set the version in `Cargo.toml` and `app/tauri.conf.json`, commit, then push a tag with the same number:
 
 ```powershell
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
 GitHub Actions builds the installer and publishes it as a release. A tag that does not match the version stops the build.

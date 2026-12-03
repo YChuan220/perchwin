@@ -2,6 +2,7 @@
 //! The page only draws the snapshot it gets and reports what you chose, as in Perch.
 
 use crate::agent::Agent;
+use crate::always::{Always, AlwaysView};
 use crate::away;
 use crate::ask::{Ask, AskKind};
 use crate::desktop::{self, Entry};
@@ -17,6 +18,8 @@ use tokio::sync::oneshot;
 
 /// How long a finished or failed session stays on the card by itself.
 pub const ALERT_MS: Millis = 9_000;
+/// The longest answer you can type on the card, in characters. The card's text box stops there too.
+pub const MAX_TYPED: usize = 2_000;
 /// The most sessions kept in memory.
 const MAX_SESSIONS: usize = 50;
 
@@ -48,8 +51,12 @@ pub enum Decision {
 pub enum AnswerError {
     /// No such request is open.
     Unknown,
-    /// Not a choice this request takes.
+    /// Not a choice this request takes (or a typed answer to something that is not a question).
     BadChoice,
+    /// A typed answer with nothing in it.
+    Empty,
+    /// A typed answer longer than `MAX_TYPED` characters.
+    TooLong,
     /// The hook is gone: answered in the app, or the session ended.
     TooLate,
 }
@@ -240,21 +247,53 @@ impl Hub {
         self.sessions.values().find_map(|s| s.live.asks.iter().find(|a| a.id == ask_id).map(|a| (s, a)))
     }
 
-    /// You chose on the card. `choice` is "allow", "deny", or a question's option label.
+    /// You chose on the card. `choice` is "allow", "always" (when Claude Code offered a rule), "deny", or a question's
+    /// option label.
     pub fn answer(&mut self, ask_id: &str, choice: &str, now: Millis) -> Result<(), AnswerError> {
-        let (session_id, body) = {
+        let (session_id, body, kept) = {
             let (s, a) = self.find_ask(ask_id).ok_or(AnswerError::Unknown)?;
             let ok = match a.kind {
                 AskKind::Question => choice == "deny" || a.questions.first().map(|q| q.options.iter().any(|o| o == choice)).unwrap_or(false),
-                _ => choice == "allow" || choice == "deny",
+                _ => choice == "allow" || choice == "deny" || (choice == "always" && a.always.is_some()),
             };
             if !ok {
                 return Err(AnswerError::BadChoice);
             }
-            (s.id.clone(), a.reply(choice))
+            let kept = a.always.as_ref().filter(|_| choice == "always").map(|al| format!("{} ({})", al.rules.join(", "), al.destination));
+            (s.id.clone(), a.reply(choice), kept)
         };
+        if let Some(kept) = kept {
+            // So you can find and take back what you let through: the log says what and where.
+            self.note(&format!("always allowed from the card: {kept}"));
+        }
+        self.deliver(ask_id, &session_id, body, now)
+    }
+
+    /// You typed your own answer to a question on the card, as the app's "Other" takes one. Kept apart from `answer`
+    /// so typing "allow" or "deny" is an answer like any other, never a decision.
+    pub fn answer_text(&mut self, ask_id: &str, text: &str, now: Millis) -> Result<(), AnswerError> {
+        let text = text.trim();
+        let (session_id, body) = {
+            let (s, a) = self.find_ask(ask_id).ok_or(AnswerError::Unknown)?;
+            let q = match (a.kind, a.questions.first()) {
+                (AskKind::Question, Some(q)) => q,
+                _ => return Err(AnswerError::BadChoice),
+            };
+            if text.is_empty() {
+                return Err(AnswerError::Empty);
+            }
+            if text.chars().count() > MAX_TYPED {
+                return Err(AnswerError::TooLong);
+            }
+            (s.id.clone(), a.reply_answers(&[(q.text.clone(), text.to_string())]))
+        };
+        self.deliver(ask_id, &session_id, body, now)
+    }
+
+    /// Sends the reply to the hook that waits for it and settles the request.
+    fn deliver(&mut self, ask_id: &str, session_id: &str, body: Vec<u8>, now: Millis) -> Result<(), AnswerError> {
         let sent = self.held.remove(ask_id).map(|tx| tx.send(body).is_ok()).unwrap_or(false);
-        if let Some(s) = self.sessions.get_mut(&session_id) {
+        if let Some(s) = self.sessions.get_mut(session_id) {
             s.live.settle(ask_id, now);
             s.seen_at = now;
         }
@@ -431,6 +470,7 @@ impl Hub {
                 subject: a.subject.clone(),
                 answerable: a.answerable && self.held.contains_key(&a.id),
                 options: if a.kind == AskKind::Question { a.questions.first().map(|q| q.options.clone()).unwrap_or_default() } else { vec![] },
+                always: a.always.as_ref().map(Always::view),
             }),
         }
     }
@@ -490,4 +530,6 @@ pub struct AskView {
     /// The card shows Allow and Deny (or the choices) only when this is true.
     pub answerable: bool,
     pub options: Vec<String>,
+    /// The rule "Always allow" would keep, and where. Only on a permission request Claude Code offered one for.
+    pub always: Option<AlwaysView>,
 }
