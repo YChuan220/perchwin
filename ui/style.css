@@ -148,24 +148,35 @@ html, body {
   background: rgb(calc(44 - var(--depth, 1) * 5) calc(44 - var(--depth, 1) * 5) calc(50 - var(--depth, 1) * 5));
 }
 /* Opened, like the wallet: the card on top lifts away, and under it the pile fans out. Every card is whole and the top
-   card's size; each lies on the one above, covering all of it but its title row, so the last shows whole. The page
-   sets --open-y per card. */
+   card's size. The newest lies on top of the pile, whole; each older one lies under the one before it and sticks out
+   below it by a strip, the oldest at the bottom of the pile. The page sets --open-y per card. */
 .stack.fan { padding-bottom: var(--open-pile, 0px); }
 .stack > .front { transition: transform 220ms cubic-bezier(0.2, 0.9, 0.3, 1), box-shadow 220ms; }
 .card.stacked .stack.fan > .front { transform: translateY(-2px); box-shadow: 0 14px 30px rgba(0, 0, 0, 0.5); }
 .stack.fan > .back {
   height: var(--front-h, 120px);
   opacity: 1;
-  z-index: calc(21 + var(--k));
+  z-index: calc(40 - var(--k));
   transform-origin: top center;
   transform: translateY(var(--open-y, 0px));
 }
-/* A hairline of light on each card's top edge, so cards of the same dark read as separate cards in the pile. */
-.card.stacked .stack.fan > .back { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 -4px 14px rgba(0, 0, 0, 0.35); }
+/* A hairline of light on each card's edge and a shadow cast down on the card under it, so cards of the same dark read
+   as separate cards in the pile. */
+.card.stacked .stack.fan > .back { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 6px 14px rgba(0, 0, 0, 0.4); }
 .stack.fan > .back.deep { opacity: 0; }
 .stack.fan > .back > :not(.top) { opacity: 0; }
-/* The card under the mouse rises a little out of the pile: that is the one a click brings up. */
+/* An older card shows only the strip below the card on it: its title moves down into that strip. */
+.stack.fan > .back ~ .back > .top {
+  position: absolute;
+  left: var(--pad-card);
+  right: var(--pad-card);
+  bottom: calc((36px - 20px) / 2);
+  height: 20px;
+}
+/* The card under the mouse comes a little further out of the pile: that is the one a click brings up. The newest rises;
+   an older one, peeking out at the bottom, drops a little lower. */
 .card.stacked .stack.fan > .back:hover { background: #26262b; transform: translateY(calc(var(--open-y, 0px) - 6px)); }
+.card.stacked .stack.fan > .back ~ .back:hover { transform: translateY(calc(var(--open-y, 0px) + 6px)); }
 .stack.expanded {
   display: flex;
   flex-direction: column;

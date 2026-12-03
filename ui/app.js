@@ -267,8 +267,8 @@
   // pile of cards seen from above. Deeper than four, a card hides behind the fourth.
   var PILE = [0, 12, 21, 28, 33];
   // Opened (the mouse on the pile): the top card lifts away by OPEN_GAP and the rest fan out under it as a wallet's pile.
-  // Every card is whole and the top card's size; each lies on the one above and covers all of it but its top OPEN_STRIP
-  // px (its title row), so the last one shows whole. Five show; deeper ones hide behind the fifth.
+  // Every card is whole and the top card's size. The newest lies on top of the pile, whole; each older one lies under
+  // the one before and sticks out OPEN_STRIP px below it, the oldest at the bottom. Five show; deeper ones hide.
   var OPEN_GAP = 12, OPEN_STRIP = 36, OPEN_SHOWN = 5;
   var seenAsks = {}; // the requests already in the pile: anything else just arrived and lands on top
 

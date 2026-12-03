@@ -630,6 +630,31 @@
         await settleHidden();
         return Math.abs(start - tall * 0.965) < 2 && Math.abs(end - short * 0.965) < 2 ? true : 'height ' + start + ' -> ' + end + ' (was ' + tall + ', top now ' + short + ')';
       }],
+      ['S16 in the opened pile the newest lies on top, whole; older ones lie under it, oldest at the bottom, each title in the strip that shows', async function () {
+        emit('edge', 'top'); emit('snapshot', stackOf(5));
+        await settled();
+        backs()[0].dispatchEvent(new MouseEvent('mouseenter'));
+        await settled();
+        var b = backs(), r = b.map(function (x) { return x.getBoundingClientRect(); });
+        var out = [];
+        if (titleOf(b[0]) !== 'Session s1' || titleOf(b[3]) !== 'Session s4') out.push('order ' + b.map(titleOf).join(','));
+        // Where two cards overlap, the newer one is the one you see and click.
+        [1, 2, 3].forEach(function (i) {
+          if (r[i].top + 8 > innerHeight) { out.push('window too small to look at card ' + i); return; }
+          var hit = document.elementFromPoint(r[i].left + r[i].width / 2, r[i].top + 8);
+          var seen = b.findIndex(function (x) { return x.contains(hit); });
+          if (seen < 0 || seen >= i) out.push('card ' + i + ' lies on top of a newer one (you see card ' + seen + ')');
+        });
+        // Each older card's title sits in the strip below the card on it.
+        [1, 2, 3].forEach(function (i) {
+          var t = b[i].querySelector('.top').getBoundingClientRect();
+          if (t.top < r[i - 1].bottom - 0.5 || t.bottom > r[i].bottom + 0.5) out.push('title of card ' + i + ' at ' + Math.round(t.top) + '-' + Math.round(t.bottom) + ', strip ' + Math.round(r[i - 1].bottom) + '-' + Math.round(r[i].bottom));
+        });
+        var newestTitle = b[0].querySelector('.top').getBoundingClientRect();
+        if (Math.abs(newestTitle.top - r[0].top - 10) > 1) out.push('newest title not at its top');
+        await settleHidden();
+        return out.length ? out.join('; ') : true;
+      }],
     ];
 
     (async function () {
