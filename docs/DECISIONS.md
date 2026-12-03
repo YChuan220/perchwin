@@ -22,9 +22,19 @@
 | 2026-12-03 | 只轉交 `addRules` + `allow`、目的地限 `session` / `localSettings` / `projectSettings` / `userSettings`；絕不轉交 `setMode`（可能是 `bypassPermissions`）、`addDirectories`、deny/ask 規則；整個 shell 的規則（`Bash`、`Bash(*)`、`Bash(:*)`）一律拒絕；只重建 `toolName` / `ruleContent` 欄位；一張卡片只用一個目的地 | 卡片按得很快，過寬的規則一按就放行所有指令；只允許「放行某一類指令」這種可以預覽、可以撤銷的變更 |
 | 2026-12-03 | 規則與存放位置在按下前就顯示在卡片上；每次 Always allow 都寫進 log（`always allowed from the card: <規則> (<目的地>)`） | 按之前看得到放行了什麼，之後也查得到、能撤銷 |
 | 2026-12-03 | 三個 branch（`feat/corner-card` v0.2.1、`feat/card-text-answer` v0.3.0、`feat/always-allow`）合併時才決定發佈版本號；`feat/always-allow` 保持 0.2.1 | 三個 branch 平行開發，各自 bump 會互相衝突 |
+| 2026-12-03 | 三個 branch 依序合併進新的 `feat/stacked-cards`（corner-card → text-answer → always-allow），原 branch 不動；合併後的版本為 **v0.4.0** | 堆疊卡片要大改 `ui/`，三個 branch 都改過同樣的檔案，先合併才不會留一堆衝突（使用者選擇） |
+| 2026-12-03 | 同時有 2 個以上等你同意的請求時，卡片像 Apple Wallet 一樣疊起來：最前面一張完整、可作答，後面露出 8px 邊緣；已完成的卡片不進堆疊，放在堆疊下方 | 多個 session 同時要你同意時不再拉成一長條；只有「等你」的才需要排隊 |
+| 2026-12-03 | 滑過堆疊會展開成標籤（每張 38px、只顯示標題列），點一下就換到最前面；後面的卡片按鈕一律不能按 | 先看清楚是哪個 session，再在最前面那張作答，不會誤按到後面的卡片 |
+| 2026-12-03 | 「+N ▾」全部展開：最高為螢幕的 1/2（含面板留白），超過就捲動；底部的 blur 只用來提示下面還有，捲到底就消失 | 使用者選擇：blur 只提示、上限放到 1/2。1/3 在 1080p、125% 下只放得下約一張半 |
+| 2026-12-03 | 正在打字的卡片永遠留在最前面；你換到最前面的卡片在新快照中保持不動；卡片收起後下次從收合狀態、第一張開始 | 新請求進來不能把你正在處理的卡片擠走 |
+| 2026-12-03 | Rust `resize` 的高度上限從 640 提高到 2000（只防異常值），實際高度由頁面依螢幕大小限制 | 4K、150% 下螢幕一半就超過 640 |
 
 ## 目前版本狀態
 
+- **v0.4.0**（branch `feat/stacked-cards`，合併了下面三個 branch，尚未推送）
+  - 堆疊卡片：收合、滑過展開成標籤、點擊換到最前面、「+N ▾」全部展開（1/2 螢幕、捲動、blur 提示）
+  - `ui/index.html?s=stack` 有 4 個請求的範例
+  - 瀏覽器測試新增 S1–S8；整套 33/33，連跑 3 次
 - **v0.3.0**（branch `feat/card-text-answer`，從 `feat/corner-card` 分出，尚未合併）
   - 問題卡片的「Other…」→ 輸入框 + Send；Enter 送出、Esc 回到選項；送出時答案放進 hook 的 `updatedInput.answers`，和 app 的 Other 格式一樣
   - 新的 Tauri 指令：`answer_text`、`take_keyboard`、`give_back_keyboard`；問題在 app 裡被答掉、卡片收起時，Rust 自己把鍵盤還回去
@@ -71,6 +81,7 @@
 
 ## 待確認
 
+- v0.4.0：WebView2 透明視窗裡的 `backdrop-filter` blur 是否正常；滑過時面板變高、移開時縮回，會不會因視窗大小改變而閃爍或誤觸發 mouseleave
 - **v0.3.0：Claude Code 是否接受「不在選項裡」的答案**（hook 的 `updatedInput.answers`）。目前是從格式推論（app 的 Other 也是這樣送），要在 Windows 上實測
 - v0.3.0：按 Other 後面板真的拿到鍵盤（`SetForegroundWindow` 的前景鎖規則）、WebView2 裡的輸入框能打字（含中文輸入法）、送出 / Esc / 點別處後焦點回到原本的視窗
 - Always allow：Claude app（桌面版）的 PermissionRequest hook 是否真的帶 `permission_suggestions`（文件只有一個範例，沒說一定會有）；桌面 session 是否會套用 `updatedPermissions`、寫進 `.claude/settings.local.json`；Rust 編譯（本機沒有 Rust，只能靠 CI）

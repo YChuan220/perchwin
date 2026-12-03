@@ -246,7 +246,8 @@ fn close_list(app: AppHandle, state: State<AppState>) {
 #[tauri::command]
 fn resize(app: AppHandle, width: f64, height: f64) {
     let Some(w) = panel(&app) else { return };
-    let logical = LogicalSize::new(width.clamp(200.0, 640.0), height.clamp(40.0, 640.0));
+    // The page keeps itself within the screen (a spread-out stack takes up to half of it); this only stops nonsense.
+    let logical = LogicalSize::new(width.clamp(200.0, 640.0), height.clamp(40.0, 2000.0));
     let _ = w.set_size(logical);
     let scale = w.scale_factor().unwrap_or(1.0);
     place(&w, Some(logical.to_physical(scale)));

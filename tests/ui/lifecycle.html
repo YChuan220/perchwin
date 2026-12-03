@@ -72,6 +72,21 @@
       for (var i = 0; i < 25 && !box(); i++) await wait(20);
     }
 
+    // n requests waiting at once, s0 first.
+    function stackOf(n) {
+      var items = [];
+      for (var i = 0; i < n; i++) items.push(item('s' + i, { at: Date.now() - (n - i) * 60000 }));
+      return { mode: 'alert', items: items };
+    }
+    function fronts() { return [].slice.call(card.querySelectorAll('.stack > .front')); }
+    function backs() { return [].slice.call(card.querySelectorAll('.stack > .back')); }
+    function titleOf(r) { return r.querySelector('.title').textContent; }
+    // Waits for the size report a change causes (sent on the next frame).
+    async function waitResize() {
+      var t = performance.now();
+      for (var i = 0; i < 60 && !(last('resize') && last('resize').t >= t); i++) await wait(20);
+    }
+
     var cases = [
       ['F1 idle snapshot at startup leaves nothing on screen and asks to hide', async function () {
         var t = performance.now();
@@ -360,6 +375,136 @@
         var ok = !card.querySelector('.rule img') && card.querySelector('.rule code').textContent.indexOf('<img') >= 0;
         await settleHidden();
         return ok;
+      }],
+
+      // Several requests at once: the stack.
+      ['S1 two requests stack: one whole in front, one behind that cannot be answered, +1 on the front', async function () {
+        emit('edge', 'top'); emit('snapshot', stackOf(2));
+        await wait(50);
+        if (!card.classList.contains('stacked')) return 'not stacked';
+        if (fronts().length !== 1 || backs().length !== 1) return fronts().length + ' front, ' + backs().length + ' behind';
+        if (titleOf(fronts()[0]) !== 'Session s0') return 'front is ' + titleOf(fronts()[0]);
+        var chip = card.querySelector('.front button.more');
+        if (!chip || chip.textContent !== '+1 ▾') return 'chip ' + (chip && chip.textContent);
+        var behind = backs()[0].querySelector('button.b');
+        if (getComputedStyle(behind).pointerEvents !== 'none') return 'buttons behind can be pressed';
+        await settleHidden();
+        return true;
+      }],
+      ['S2 one request plus a finished session is not a stack; with two requests the finished one sits below the stack', async function () {
+        var done = item('d', { status: 'finished', ask: null, text: 'Claude finished' });
+        emit('edge', 'top'); emit('snapshot', { mode: 'alert', items: [item('a'), done] });
+        await wait(30);
+        if (card.classList.contains('stacked')) return 'stacked one request';
+        emit('snapshot', { mode: 'alert', items: stackOf(2).items.concat([done]) });
+        await wait(30);
+        var loose = card.lastElementChild;
+        var res = !card.classList.contains('stacked') ? 'not stacked' : card.querySelector('.stack').contains(loose) ? 'finished card in the stack'
+          : titleOf(loose) !== 'Session d' ? 'last is ' + titleOf(loose) : true;
+        await settleHidden();
+        return res;
+      }],
+      ['S3 hovering spreads the cards into tabs and grows the panel; leaving folds them back and shrinks it', async function () {
+        emit('edge', 'top'); emit('snapshot', stackOf(3));
+        await waitResize();
+        var h0 = last('resize').args.height;
+        var wrap = card.querySelector('.stack-wrap');
+        wrap.dispatchEvent(new MouseEvent('mouseenter'));
+        await waitResize();
+        var h1 = last('resize').args.height;
+        var spread = card.querySelector('.stack').classList.contains('fan');
+        wrap.dispatchEvent(new MouseEvent('mouseleave'));
+        await wait(260);
+        await waitResize();
+        var h2 = last('resize').args.height;
+        var folded = !card.querySelector('.stack').classList.contains('fan');
+        await settleHidden();
+        if (!spread) return 'did not spread';
+        // Three cards: two tabs of 44px each instead of two 8px edges.
+        if (h1 - h0 !== 2 * 44 - 2 * 8) return 'panel ' + h0 + ' -> ' + h1;
+        return folded && h2 === h0 ? true : 'folded ' + folded + ', panel back to ' + h2 + ' (was ' + h0 + ')';
+      }],
+      ['S4 clicking a card behind brings it to the front, and it stays there on the next snapshot', async function () {
+        var s = stackOf(3);
+        emit('edge', 'top'); emit('snapshot', s);
+        await wait(30);
+        card.querySelector('.stack-wrap').dispatchEvent(new MouseEvent('mouseenter'));
+        var target = backs().filter(function (b) { return titleOf(b) === 'Session s2'; })[0];
+        target.click();
+        await wait(30);
+        var now = titleOf(fronts()[0]);
+        var lifted = fronts()[0].classList.contains('raise');
+        emit('snapshot', s);
+        await wait(30);
+        var kept = titleOf(fronts()[0]);
+        var order = backs().map(titleOf).join(',');
+        await settleHidden();
+        return now === 'Session s2' && lifted && kept === 'Session s2' && order === 'Session s0,Session s1' ? true
+          : 'front ' + now + ' (lift ' + lifted + '), then ' + kept + ', behind ' + order;
+      }],
+      ['S5 answering the front one brings the next forward; the last one left is a plain card', async function () {
+        var s = stackOf(3);
+        emit('edge', 'top'); emit('snapshot', s);
+        await wait(30);
+        emit('snapshot', { mode: 'alert', items: s.items.slice(1) });
+        await wait(30);
+        var next = titleOf(fronts()[0]);
+        emit('snapshot', { mode: 'alert', items: s.items.slice(2) });
+        await wait(30);
+        var plain = !card.classList.contains('stacked') && !card.querySelector('.stack');
+        await settleHidden();
+        return next === 'Session s1' && plain ? true : 'next ' + next + ', plain ' + plain;
+      }],
+      ['S6 +N lays them all out, at most half the screen, scrolling, with a blur only while more is below', async function () {
+        emit('edge', 'top'); emit('snapshot', stackOf(8));
+        await wait(30);
+        card.querySelector('.front button.more').click();
+        await waitResize();
+        var st = card.querySelector('.stack');
+        if (!st.classList.contains('expanded')) return 'not spread out';
+        if (backs().some(function (b) { return getComputedStyle(b.querySelector('button.b')).pointerEvents === 'none'; })) return 'some cannot be answered';
+        var half = Math.round(screen.availHeight / 2);
+        var h = last('resize').args.height;
+        if (h > half) return 'panel ' + h + ' > half ' + half;
+        if (st.scrollHeight <= st.clientHeight) return 'nothing to scroll';
+        var wrap = card.querySelector('.stack-wrap');
+        if (!wrap.classList.contains('more')) return 'no blur while more is below';
+        st.scrollTop = st.scrollHeight;
+        st.dispatchEvent(new Event('scroll'));
+        await wait(20);
+        if (wrap.classList.contains('more')) return 'blur stayed at the end';
+        var chip = card.querySelector('.front button.more');
+        var label = chip.textContent;
+        chip.click();
+        await wait(30);
+        var back = !card.querySelector('.stack').classList.contains('expanded') && card.querySelector('.front button.more').textContent === '+7 ▾';
+        await settleHidden();
+        return label === 'Stack ▴' && back ? true : 'chip ' + label + ', stacked again ' + back;
+      }],
+      ['S7 a new request while you type keeps your card in front with its text', async function () {
+        await openBox();
+        typeIn('Postgres, with');
+        var newer = item('n');
+        emit('snapshot', { mode: 'alert', items: [newer].concat(QUESTION.items) });
+        await wait(30);
+        var res = !card.classList.contains('stacked') ? 'not stacked' : titleOf(fronts()[0]) !== 'Session q' ? 'front is ' + titleOf(fronts()[0])
+          : !box() || box().value !== 'Postgres, with' ? 'text lost' : true;
+        key('Escape'); await wait(20);
+        await settleHidden();
+        return res;
+      }],
+      ['S8 after the cards go, the next stack starts stacked, with the first request in front', async function () {
+        emit('edge', 'top'); emit('snapshot', stackOf(3));
+        await wait(30);
+        backs()[1].click();
+        card.querySelector('.front button.more').click();
+        await settleHidden();
+        emit('snapshot', stackOf(3));
+        await wait(30);
+        var st = card.querySelector('.stack');
+        var res = st.classList.contains('expanded') || st.classList.contains('fan') ? 'still spread' : titleOf(fronts()[0]) !== 'Session s0' ? 'front ' + titleOf(fronts()[0]) : true;
+        await settleHidden();
+        return res;
       }],
     ];
 

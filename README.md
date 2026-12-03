@@ -19,6 +19,10 @@ An unofficial Windows port of [Perch](https://github.com/asafofer/perch), the ma
   allow**. PerchWin only passes Claude Code's rule on: it never changes the permission mode, never adds a folder, and
   never lets a whole shell through (`Bash`, `Bash(*)`). Each rule you keep is written to the log. To take one back,
   remove it from `.claude/settings.local.json` (or the settings file the card named), or use `/permissions` in a terminal.
+- **Several at once.** When more than one session waits on you, the cards stack like cards in a wallet: the one in
+  front is whole and answerable, the others peek out under it. Hover to spread them into tabs and click one to bring it
+  to the front, or press **+N ▾** to lay them all out (up to half the screen; scroll for the rest, a blur at the bottom
+  says more is below). The card you are typing in stays in front when another request arrives.
 - **Jump back.** One click opens the session in the Claude app, or its folder in VS Code for a terminal session.
 - **While you were away.** Step away for a while (10 min by default) and, when you are back, one card says what each
   session did meanwhile: what finished and when, what is still waiting on you (answer it right there), with Pick up to
@@ -66,8 +70,8 @@ flowchart LR
 Set the version in `Cargo.toml` and `app/tauri.conf.json`, commit, then push a tag with the same number:
 
 ```powershell
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
 GitHub Actions builds the installer and publishes it as a release. A tag that does not match the version stops the build.

@@ -134,7 +134,8 @@
     return acts;
   }
 
-  function row(item, mode) {
+  // `more`: on the front card of a stack, how many wait behind it (the button that spreads them all out).
+  function row(item, mode, more) {
     var inList = mode === 'list';
     var welcome = mode === 'welcome';
     var r = el('section', 'item' + (inList && item.canOpen ? ' link' : '') + (welcome && !item.fresh ? ' old' : ''));
@@ -142,6 +143,12 @@
     top.appendChild(el('span', 'ring ' + item.status));
     top.appendChild(el('span', 'title', item.title));
     if (!welcome) top.appendChild(el('span', 'age', ago(item.at)));
+    if (more) {
+      var m = button(expanded ? 'Stack ▴' : '+' + more + ' ▾', 'more', null, toggleExpanded);
+      m.title = expanded ? 'Stack them' : 'Show all ' + (more + 1);
+      m.setAttribute('aria-expanded', String(expanded));
+      top.appendChild(m);
+    }
     if (!inList && !welcome && item.status !== 'asking') {
       var x = el('button', 'x', '×');
       x.title = 'Dismiss';
@@ -202,6 +209,94 @@
   var shown = false;
   var leaveTimer = 0;
 
+  // Several requests at once: a stack, like cards in a wallet. The front one is whole and answerable; the rest peek out
+  // under it. Hover spreads them into tabs you can click to bring one to the front; "+N ▾" lays them all out, up to
+  // half the screen, scrolling past that with a blur that says more is below.
+  var frontId = null; // the session you brought to the front (kept across snapshots while it still waits)
+  var raisedId = null; // just brought to the front: plays the lift once
+  var fanned = false;
+  var expanded = false;
+  var fanTimer = 0;
+
+  function reportSize() {
+    requestAnimationFrame(function () {
+      // offsetWidth/Height ignore the animation's transform: the size the stage will have once the card is out.
+      call('resize', { width: stage.offsetWidth, height: stage.offsetHeight });
+    });
+  }
+
+  function stackEl() {
+    return card.querySelector('.stack');
+  }
+
+  function setFan(on) {
+    var s = stackEl();
+    if (!s || expanded || fanned === on) return;
+    fanned = on;
+    s.classList.toggle('fan', on);
+    reportSize();
+  }
+
+  function bringToFront(sessionId) {
+    if (expanded || sessionId === frontId) return;
+    frontId = sessionId;
+    raisedId = sessionId;
+    render();
+  }
+
+  function toggleExpanded() {
+    expanded = !expanded;
+    fanned = false;
+    clearTimeout(fanTimer);
+    // Typing in a card that is not in front: it comes to the front when they stack again.
+    if (!expanded && typing) {
+      var t = snap.items.filter(function (i) { return i.ask && i.ask.id === typing.askId; })[0];
+      if (t) frontId = t.sessionId;
+    }
+    render();
+  }
+
+  function updateFade() {
+    var s = stackEl();
+    if (!s) return;
+    var below = s.scrollHeight - s.scrollTop - s.clientHeight > 2;
+    s.parentNode.classList.toggle('more', expanded && below);
+  }
+
+  function renderStack(asks) {
+    var pick = function (f) { return asks.filter(f)[0]; };
+    // The card you are typing in stays in front, even when a newer request arrives; then the one you brought forward.
+    var front = (typing && !expanded && pick(function (i) { return i.ask.id === typing.askId; }))
+      || pick(function (i) { return i.sessionId === frontId; }) || asks[0];
+    frontId = front.sessionId;
+    var ordered = [front].concat(asks.filter(function (i) { return i !== front; }));
+    card.classList.add('stacked');
+    var wrap = el('div', 'stack-wrap');
+    var stack = el('div', 'stack' + (expanded ? ' expanded' : fanned ? ' fan' : ''));
+    stack.style.setProperty('--n', ordered.length);
+    ordered.forEach(function (item, k) {
+      var r = row(item, 'alert', k === 0 ? ordered.length - 1 : 0);
+      r.classList.add(k === 0 ? 'front' : 'back');
+      r.style.setProperty('--k', k);
+      if (k === 0 && item.sessionId === raisedId) r.classList.add('raise');
+      if (k > 0) {
+        r.addEventListener('click', function () { bringToFront(item.sessionId); });
+        if (!expanded) r.title = 'Bring to front';
+      }
+      stack.appendChild(r);
+    });
+    raisedId = null;
+    wrap.appendChild(stack);
+    wrap.appendChild(el('div', 'fade'));
+    wrap.addEventListener('mouseenter', function () { clearTimeout(fanTimer); setFan(true); });
+    wrap.addEventListener('mouseleave', function () { clearTimeout(fanTimer); fanTimer = setTimeout(function () { setFan(false); }, 200); });
+    stack.addEventListener('scroll', updateFade);
+    card.appendChild(wrap);
+    // The cards behind are as tall as the front one, so they peek out by the same strip.
+    stack.style.setProperty('--front-h', stack.firstChild.offsetHeight + 'px');
+    updateFade();
+  }
+
   // Plays one of the corner animations from its start.
   function play(cls) {
     card.classList.remove('entering', 'leaving');
@@ -242,16 +337,26 @@
       typing = null;
       giveBackKeyboard();
     }
-    if (snap.mode === 'hidden') { leave(); return; }
+    if (snap.mode === 'hidden') {
+      // Next time, a stack starts stacked.
+      frontId = null;
+      fanned = false;
+      expanded = false;
+      leave();
+      return;
+    }
     clearTimeout(leaveTimer);
     // Rebuilding replaces the box: keep the caret where it was if you were typing.
     var old = replyBox();
     var caret = old && document.activeElement === old ? [old.selectionStart, old.selectionEnd] : null;
     rebuilding = true;
     card.textContent = '';
+    card.classList.remove('stacked');
     card.hidden = false;
     // No taller than the screen's free space, less the gap and the shadow's room: past that, the card scrolls.
     if (screen.availHeight) document.documentElement.style.setProperty('--card-max', Math.min(600, screen.availHeight - 48) + 'px');
+    // A spread-out stack takes at most half the screen, panel and all.
+    document.documentElement.style.setProperty('--half', Math.max(200, Math.round((screen.availHeight || 800) / 2) - 36) + 'px');
     if (!shown || card.classList.contains('leaving')) play('entering');
     shown = true;
     if (snap.mode === 'list' || snap.mode === 'welcome') {
@@ -275,17 +380,24 @@
           : 'Nothing yet. Sessions show up here once Claude Code runs with live status on.'));
       }
     }
-    snap.items.forEach(function (item) { card.appendChild(row(item, snap.mode)); });
+    var asks = snap.mode === 'alert' ? snap.items.filter(function (i) { return i.ask && i.status === 'asking'; }) : [];
+    if (asks.length >= 2) {
+      renderStack(asks);
+      // What just finished is not waiting on you: it stays out of the stack, below it.
+      snap.items.forEach(function (item) { if (asks.indexOf(item) < 0) card.appendChild(row(item, snap.mode)); });
+    } else {
+      frontId = null;
+      fanned = false;
+      expanded = false;
+      snap.items.forEach(function (item) { card.appendChild(row(item, snap.mode)); });
+    }
     var box = replyBox();
     if (box && caret) {
       box.focus();
       box.setSelectionRange(caret[0], caret[1]);
     }
     rebuilding = false;
-    requestAnimationFrame(function () {
-      // offsetWidth/Height ignore the animation's transform: the size the stage will have once the card is out.
-      call('resize', { width: stage.offsetWidth, height: stage.offsetHeight });
-    });
+    reportSize();
   }
 
   if (TAURI) {
@@ -308,6 +420,12 @@
       Object.assign({}, samples.question.items[0], { line: 'Waiting on you for 18m', fresh: true }),
       Object.assign({}, samples.done.items[0], { line: 'Finished 9m after you left', fresh: true }),
       { sessionId: 'e', title: 'Notes app', status: 'finished', text: 'Claude finished', outcome: 'Added the export button.', line: '2h ago', fresh: false, at: now - 7200000, inApp: true, canOpen: true }] };
+    samples.stack = { mode: 'alert', items: samples.ask.items.concat(samples.question.items, [
+      { sessionId: 'f', title: 'Notes app', folder: 'notes', status: 'asking', text: 'Claude wants to edit export.ts', at: now - 90000, inApp: true, canOpen: true,
+        ask: { id: 'r3', kind: 'permission', title: 'Claude wants to edit export.ts', subject: 'src/export.ts', answerable: true, options: [] } },
+      { sessionId: 'g', title: 'Blog', folder: 'blog', status: 'asking', text: 'Claude wants to open docs.rs', at: now - 150000, inApp: true, canOpen: true,
+        ask: { id: 'r4', kind: 'permission', title: 'Claude wants to open docs.rs', subject: 'https://docs.rs/tauri', answerable: true, options: [] } }
+    ]) };
     samples.list = { mode: 'list', heading: 'Sessions', items: samples.ask.items.concat(samples.done.items, [{ sessionId: 'd', title: 'Notes app', status: 'working', text: 'Claude Code is working', at: now - 400000, inApp: true, canOpen: true }]) };
     var pick = (location.search.match(/s=(\w+)/) || [])[1] || 'ask';
     var bottom = /edge=bottom/.test(location.search);
@@ -322,7 +440,8 @@
     snap = sample;
     render();
     document.addEventListener('click', function (ev) {
-      if (card.contains(ev.target)) return;
+      // A click that re-drew the card (bringing one to the front) leaves its target detached: not a click outside.
+      if (!ev.target.isConnected || card.contains(ev.target)) return;
       snap = snap.mode === 'hidden' ? sample : { mode: 'hidden', items: [] };
       render();
     });
