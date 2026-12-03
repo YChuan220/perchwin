@@ -411,12 +411,12 @@
         await settleHidden();
         return res;
       }],
-      ['S3 hovering spreads the cards into tabs and grows the panel; leaving folds them back and shrinks it', async function () {
+      ['S3 the mouse on the pile opens it and grows the panel; leaving closes it and shrinks the panel', async function () {
         emit('edge', 'top'); emit('snapshot', stackOf(3));
         await waitResize();
         var h0 = last('resize').args.height;
         var wrap = card.querySelector('.stack-wrap');
-        wrap.dispatchEvent(new MouseEvent('mouseenter'));
+        backs()[0].dispatchEvent(new MouseEvent('mouseenter'));
         await waitResize();
         var h1 = last('resize').args.height;
         var spread = card.querySelector('.stack').classList.contains('fan');
@@ -427,16 +427,15 @@
         var folded = !card.querySelector('.stack').classList.contains('fan');
         await settleHidden();
         if (!spread) return 'did not spread';
-        // Three cards: two tabs of 38px plus an 8px channel each, instead of two 8px edges.
-        // Three cards: two tabs of 38px plus an 8px channel each, instead of a pile sticking out 12 + 9 px.
-        if (h1 - h0 !== 2 * (38 + 8) - 21) return 'panel ' + h0 + ' -> ' + h1;
+        // Three cards, opened: a 12px gap, 34px of the first card's title, a 44px strip; closed: 12 + 9px of edges.
+        if (h1 - h0 !== 12 + 34 + 44 - 21) return 'panel ' + h0 + ' -> ' + h1;
         return folded && h2 === h0 ? true : 'folded ' + folded + ', panel back to ' + h2 + ' (was ' + h0 + ')';
       }],
       ['S4 clicking a card behind brings it to the front, and it stays there on the next snapshot', async function () {
         var s = stackOf(3);
         emit('edge', 'top'); emit('snapshot', s);
         await wait(30);
-        card.querySelector('.stack-wrap').dispatchEvent(new MouseEvent('mouseenter'));
+        backs()[0].dispatchEvent(new MouseEvent('mouseenter'));
         var target = backs().filter(function (b) { return titleOf(b) === 'Session s2'; })[0];
         target.click();
         await wait(30);
@@ -580,6 +579,54 @@
         var moving = [].concat.apply([], backs().concat(fronts()).map(function (b) { return b.getAnimations(); }));
         await settleHidden();
         return moving.length === 0 ? true : moving.length + ' animations: ' + moving.map(function (a) { return a.transitionProperty || a.animationName || 'settle'; }).join(',');
+      }],
+      ['S13 the mouse on the card on top leaves the pile closed; on the pile it opens', async function () {
+        emit('edge', 'top'); emit('snapshot', stackOf(3));
+        await wait(30);
+        card.querySelector('.stack-wrap').dispatchEvent(new MouseEvent('mouseenter'));
+        fronts()[0].dispatchEvent(new MouseEvent('mouseenter'));
+        await wait(30);
+        var closed = !card.querySelector('.stack').classList.contains('fan');
+        backs()[1].dispatchEvent(new MouseEvent('mouseenter'));
+        await wait(30);
+        var open = card.querySelector('.stack').classList.contains('fan');
+        await settleHidden();
+        return closed && open ? true : 'closed on top ' + closed + ', open on the pile ' + open;
+      }],
+      ['S14 opened like the wallet: the top card lifts away, the pile fans out under it, titles showing, each narrower', async function () {
+        emit('edge', 'top'); emit('snapshot', stackOf(7));
+        await settled();
+        backs()[0].dispatchEvent(new MouseEvent('mouseenter'));
+        await settled();
+        var f = fronts()[0].getBoundingClientRect(), b = backs().map(function (x) { return x.getBoundingClientRect(); });
+        var gap = Math.round(b[0].top - f.bottom);
+        var strips = [1, 2, 3, 4].map(function (i) { return Math.round(b[i].top - b[i - 1].top); });
+        var narrowing = [1, 2, 3, 4].every(function (i) { return b[i].width < b[i - 1].width; });
+        var titles = backs().slice(0, 5).every(function (x) { return getComputedStyle(x.querySelector('.top')).opacity === '1'; });
+        var hidden = backs().slice(5).every(function (x) { return getComputedStyle(x).opacity === '0'; });
+        var lifted = new DOMMatrix(getComputedStyle(fronts()[0]).transform).m42 < 0;
+        await settleHidden();
+        // 12px apart, plus the 2px the top card lifts.
+        if (gap !== 14) return 'gap ' + gap;
+        if (strips.join(',') !== '34,30,27,25') return 'strips ' + strips;
+        return narrowing && titles && hidden && lifted ? true : 'narrowing ' + narrowing + ', titles ' + titles + ', sixth hidden ' + hidden + ', lifted ' + lifted;
+      }],
+      ['S15 a card sinking into the pile keeps its height while its text fades, so its buttons are never cut', async function () {
+        var s = stackOf(2);
+        s.items.forEach(function (i) { i.ask.always = { rules: ['Bash(npm test *)'], scope: 'for this session' }; }); // taller cards
+        emit('edge', 'top'); emit('snapshot', s);
+        await settled();
+        var tall = fronts()[0].getBoundingClientRect().height;
+        emit('snapshot', { mode: 'alert', items: s.items.concat([item('new', { at: Date.now() + 1000 })]) }); // a shorter card lands
+        var sinking = backs()[0];
+        var anims = sinking.getAnimations();
+        anims.forEach(function (a) { a.pause(); a.currentTime = 0; });
+        var start = sinking.getBoundingClientRect().height;
+        anims.forEach(function (a) { a.play(); });
+        await settled();
+        var end = sinking.getBoundingClientRect().height, short = fronts()[0].getBoundingClientRect().height;
+        await settleHidden();
+        return Math.abs(start - tall * 0.965) < 2 && Math.abs(end - short * 0.965) < 2 ? true : 'height ' + start + ' -> ' + end + ' (was ' + tall + ', top now ' + short + ')';
       }],
     ];
 

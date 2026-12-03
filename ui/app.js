@@ -266,6 +266,10 @@
   // How far each card behind sticks out below the front one, nearest first: each strip narrower than the last, like a
   // pile of cards seen from above. Deeper than four, a card hides behind the fourth.
   var PILE = [0, 12, 21, 28, 33];
+  // Opened (the mouse on the pile): the top card lifts away by OPEN_GAP and the rest fan out under it as a wallet's pile,
+  // each showing its title row above the next: OPEN_STRIPS px of the first, then less and less, each card a little
+  // narrower. Five show; deeper ones hide behind the fifth. A card in the opened pile is a TAB-high strip.
+  var OPEN_GAP = 12, OPEN_STRIPS = [34, 30, 27, 25], TAB = 44, OPEN_SHOWN = 5;
   var seenAsks = {}; // the requests already in the pile: anything else just arrived and lands on top
 
   // Where each card of the stack is now, so the next drawing can move them from there.
@@ -306,20 +310,35 @@
       r.style.setProperty('--depth', depth);
       r.style.setProperty('--peek', PILE[depth] + 'px');
       if (k >= PILE.length) r.classList.add('buried');
+      if (k > OPEN_SHOWN) r.classList.add('deep'); // hidden in the opened pile too
       if (k > 0) {
         r.addEventListener('click', function () { bringToFront(item.sessionId); });
+        // The pile opens when the mouse reaches it, not while you are on the card on top.
+        r.addEventListener('mouseenter', function () { clearTimeout(fanTimer); setFan(true); });
         if (!expanded) r.title = 'Bring to front';
       }
       stack.appendChild(r);
     });
     wrap.appendChild(stack);
     wrap.appendChild(el('div', 'fade'));
-    wrap.addEventListener('mouseenter', function () { clearTimeout(fanTimer); setFan(true); });
+    wrap.addEventListener('mouseenter', function () { clearTimeout(fanTimer); });
     wrap.addEventListener('mouseleave', function () { clearTimeout(fanTimer); fanTimer = setTimeout(function () { setFan(false); }, 200); });
     stack.addEventListener('scroll', updateFade);
     card.appendChild(wrap);
     // The cards behind are as tall as the front one, so each sticks out by its own strip.
-    stack.style.setProperty('--front-h', stack.firstChild.offsetHeight + 'px');
+    var frontH = stack.firstChild.offsetHeight;
+    stack.style.setProperty('--front-h', frontH + 'px');
+    // Where each card goes when the pile opens.
+    var y = frontH + OPEN_GAP, shownBehind = Math.min(ordered.length - 1, OPEN_SHOWN);
+    [].slice.call(stack.children, 1).forEach(function (r, i) {
+      var j = Math.min(i, OPEN_SHOWN - 1);
+      r.style.setProperty('--open-y', y + 'px');
+      r.style.setProperty('--open-s', String(1 - j * 0.03));
+      if (i + 1 < OPEN_SHOWN) y += OPEN_STRIPS[Math.min(i, OPEN_STRIPS.length - 1)];
+    });
+    var lastY = frontH + OPEN_GAP;
+    for (var i = 0; i < shownBehind - 1; i++) lastY += OPEN_STRIPS[Math.min(i, OPEN_STRIPS.length - 1)];
+    stack.style.setProperty('--open-pile', (lastY + TAB - frontH) + 'px');
     void stack.offsetHeight;
     stack.classList.remove('instant');
     updateFade();
@@ -327,16 +346,18 @@
   }
 
   // Moves the cards from where they were to where they are now: the ones a new card lands on sink into the pile, and
-  // one brought forward rises out of it. A card that was not there before comes out of the corner, as the first card
-  // did, and lands on top.
+  // one brought forward rises out of it. A card that was not there before drops onto the top from just above, inside
+  // the panel, so none of it (its buttons least of all) is ever cut off by the panel's edge on the way.
   function settle(stack, before) {
     if (!before || !stack.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     var had = Object.keys(before.rects).length;
     [].forEach.call(stack.children, function (r) {
       var was = before.rects[r.dataset.sid];
-      // The card that was on top keeps showing what it says while it sinks, then goes blank like the rest of the pile.
-      if (r.dataset.sid === before.front && r.classList.contains('back') && !stack.classList.contains('fan')) {
-        [].forEach.call(r.children, function (c) { c.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: 'ease-in' }); });
+      // The card that was on top keeps its height and what it says while it sinks, so nothing on it is cut off; it
+      // shrinks to the pile's size as its text fades.
+      if (was && r.dataset.sid === before.front && r.classList.contains('back') && !stack.classList.contains('fan')) {
+        [].forEach.call(r.children, function (c) { c.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, easing: 'ease-in' }); });
+        r.animate([{ height: was.height + 'px' }, { height: getComputedStyle(r).height }], { duration: 320, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)' });
       }
       var opts = { duration: 320, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)', composite: 'add' };
       if (was) {
@@ -344,9 +365,11 @@
         var dx = was.left - now.left, dy = was.top - now.top;
         if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) r.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'translate(0, 0)' }], opts);
       } else if (had && r.classList.contains('front')) {
-        var y = document.body.classList.contains('from-bottom') ? 'calc(100% + 12px)' : 'calc(-100% - 12px)';
-        r.animate([{ transform: 'translate(calc(100% + 12px), ' + y + ') scale(0.9)' }, { transform: 'translate(0, 0)' }],
-          { duration: 380, easing: 'cubic-bezier(0.18, 0.9, 0.24, 1.12)', composite: 'add' });
+        // A card is not see-through: it covers the old one at once, and only its own text fades in, so the two never
+        // show through each other. The move adds onto where the card sits.
+        r.animate([{ transform: 'translateY(-10px) scale(1.03)' }, { transform: 'translate(0, 0)' }],
+          { duration: 320, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)', composite: 'add' });
+        [].forEach.call(r.children, function (c) { c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, delay: 60, easing: 'ease-out', fill: 'backwards' }); });
       }
     });
   }
