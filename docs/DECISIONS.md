@@ -13,9 +13,17 @@
 | 2026-12-03 | 「離開回來」卡片：預設離開 10 分鐘、只顯示沒看過的變化、簡報/全螢幕時延後 | v0.2.0 |
 | 2026-12-03 | 面板直接貼齊「工作列 × 螢幕邊緣」的角落，卡片從那道縫斜斜滑出、結束時縮回角落；沒有卡片時視窗完全隱藏 | 不再佔用螢幕；像從角落吐出來，而不是掉下來 |
 | 2026-12-03 | 面板的顯示 / 隱藏都直接走 Win32 `ShowWindow` | Tauri 沒看到我們用 Win32 顯示，它的 `hide()` 會當作已經隱藏而不做事 |
+| 2026-12-03 | 「Always allow」沿用 Claude Code 自己的規則：讀 PermissionRequest hook 的 `permission_suggestions`，回覆時放進 `decision.updatedPermissions`，由 Claude Code 寫進它指定的設定檔；PerchWin 自己不寫 settings 檔 | 和 app 裡「Yes, and don't ask again」完全同一條規則、同一個位置；不用自己猜規則語法，也不會和使用者的設定檔互相覆蓋（依據：code.claude.com/docs/en/hooks 的 PermissionRequest 章節） |
+| 2026-12-03 | 只轉交 `addRules` + `allow`、目的地限 `session` / `localSettings` / `projectSettings` / `userSettings`；絕不轉交 `setMode`（可能是 `bypassPermissions`）、`addDirectories`、deny/ask 規則；整個 shell 的規則（`Bash`、`Bash(*)`、`Bash(:*)`）一律拒絕；只重建 `toolName` / `ruleContent` 欄位；一張卡片只用一個目的地 | 卡片按得很快，過寬的規則一按就放行所有指令；只允許「放行某一類指令」這種可以預覽、可以撤銷的變更 |
+| 2026-12-03 | 規則與存放位置在按下前就顯示在卡片上；每次 Always allow 都寫進 log（`always allowed from the card: <規則> (<目的地>)`） | 按之前看得到放行了什麼，之後也查得到、能撤銷 |
+| 2026-12-03 | 三個 branch（`feat/corner-card` v0.2.1、`feat/card-text-answer` v0.3.0、`feat/always-allow`）合併時才決定發佈版本號；`feat/always-allow` 保持 0.2.1 | 三個 branch 平行開發，各自 bump 會互相衝突 |
 
 ## 目前版本狀態
 
+- **Always allow**（branch `feat/always-allow`，從 `feat/corner-card` 開出，尚未合併、尚未推送）
+  - `core/src/always.rs`：篩選 `permission_suggestions`（7 個單元測試）；`Hub::answer` 只在有可轉交規則時接受 `"always"`（`tests/hub.rs` 新增 5 個測試）
+  - 卡片：`Always allow` 按鈕放在 Deny / Allow 左邊，上方一行灰字「Always allow keeps `<規則>` `<範圍>`.」
+  - 瀏覽器測試 F12–F14（規則與範圍顯示、送出 `always`、沒有規則時不出現、規則當純文字顯示不當 HTML）；整套 14/14
 - **v0.2.1**（branch `feat/corner-card`，尚未合併）
   - 修正：沒有 session 時右上角殘留一條黑色長條（`.card { display: flex }` 蓋過 `[hidden]`，加上 Tauri `hide()` 沒有真的隱藏視窗）
   - 卡片從右上角縫隙滑出（380ms，略帶回彈）、收回（200ms）後才隱藏視窗；工作列在下方時改從右下角
@@ -49,6 +57,7 @@
 
 ## 待確認
 
+- Always allow：Claude app（桌面版）的 PermissionRequest hook 是否真的帶 `permission_suggestions`（文件只有一個範例，沒說一定會有）；桌面 session 是否會套用 `updatedPermissions`、寫進 `.claude/settings.local.json`；Rust 編譯（本機沒有 Rust，只能靠 CI）
 - v0.2.1：Windows 實機上卡片收回後視窗真的消失、不再擋住滑鼠點擊；動畫在 WebView2 是否順暢
 - v0.2.0 在 Windows 編譯與自動 Release
 - `claude://` 能否叫出 MSIX 版 Claude app

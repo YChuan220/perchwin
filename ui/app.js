@@ -94,7 +94,10 @@
           // The rule Claude Code offered, shown before you take it: what it lets through, and where it is kept.
           var rule = el('div', 'rule');
           rule.appendChild(el('span', null, 'Always allow keeps '));
-          rule.appendChild(el('code', null, ask.always.rules.join(', ')));
+          ask.always.rules.forEach(function (text, i) {
+            if (i) rule.appendChild(document.createTextNode(', '));
+            rule.appendChild(el('code', null, text));
+          });
           rule.appendChild(el('span', null, ' ' + ask.always.scope + '.'));
           r.appendChild(rule);
           var always = button('Always allow', 'quiet', null, function (b) { answer(ask, 'always', b); });

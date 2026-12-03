@@ -129,8 +129,17 @@ html, body {
 }
 .subject.plain { font: inherit; background: none; padding: 0; }
 /* What "Always allow" would keep: small, but always in view before you press it. */
-.rule { color: var(--faint); font-size: 12px; word-break: break-word; }
-.rule code { font: 11.5px/1.4 "Cascadia Mono", Consolas, ui-monospace, monospace; color: var(--muted); user-select: text; }
+.rule { color: var(--faint); font-size: 12px; }
+/* A rule stays on one line when it fits; only a rule longer than the card breaks. */
+.rule code {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  vertical-align: bottom;
+  font: 11.5px/1.4 "Cascadia Mono", Consolas, ui-monospace, monospace;
+  color: var(--muted);
+  user-select: text;
+}
 button.b.quiet { background: none; color: var(--muted); margin-right: auto; }
 button.b.quiet:hover { background: var(--button); color: var(--text); }
 .outcome { color: var(--text); }
