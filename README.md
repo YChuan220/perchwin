@@ -20,12 +20,11 @@ An unofficial Windows port of [Perch](https://github.com/asafofer/perch), the ma
   never lets a whole shell through (`Bash`, `Bash(*)`). Each rule you keep is written to the log. To take one back,
   remove it from `.claude/settings.local.json` (or the settings file the card named), or use `/permissions` in a terminal.
 - **Several at once.** When more than one session waits on you, the cards pile up like cards in a wallet, newest on
-  top: a new request drops onto the pile, and the ones under it sink a step. The top card is whole and answerable; up
-  to four more peek out under it, each a little narrower. Move the mouse onto the pile and the top card lifts away while
-  the pile opens under it, every card the same size with its title showing. The card under the mouse shows whole (answer it
-  right there), with the newer ones stacked above it and the older ones below; click one to bring it to the top. Or press **+N ▾** to lay them
-  all out (up to half the screen; scroll for the rest, a blur at the bottom says more is below). The card you are
-  typing in stays on top when another request arrives.
+  top, and only one card at a time can be answered. Move the mouse onto the pile and it opens: the top card stays the one
+  to answer, and under it each card shows its title and what it wants, the pile running on past the bottom (scroll for
+  more). The card under the mouse rises a little; click it and it opens whole and becomes the one to answer, with the
+  newer cards stacked above it and the older ones below. The card you are typing in stays on top when another request
+  arrives.
 - **Jump back.** One click opens the session in the Claude app, or its folder in VS Code for a terminal session.
 - **While you were away.** Step away for a while (10 min by default) and, when you are back, one card says what each
   session did meanwhile: what finished and when, what is still waiting on you (answer it right there), with Pick up to
