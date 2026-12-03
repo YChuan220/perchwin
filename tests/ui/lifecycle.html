@@ -73,11 +73,18 @@
     }
 
     // n requests waiting at once, s0 first.
+    // n requests waiting at once: s0 the newest, s1 a minute older, and so on. They come in the hub's order (the one
+    // waiting longest first), so the page has to put them in time order itself.
     function stackOf(n) {
       var items = [];
-      for (var i = 0; i < n; i++) items.push(item('s' + i, { at: Date.now() - (n - i) * 60000 }));
+      for (var i = n - 1; i >= 0; i--) items.push(item('s' + i, { at: Date.now() - i * 60000 }));
       return { mode: 'alert', items: items };
     }
+    // Every animation on the page has finished (a hidden or busy browser runs them late), or 3 s went by.
+    function settled() {
+      return Promise.race([Promise.all(document.getAnimations().map(function (a) { return a.finished.catch(function () {}); })), wait(3000)]);
+    }
+    function without(snapshot, id) { return { mode: 'alert', items: snapshot.items.filter(function (i) { return i.sessionId !== id; }) }; }
     function fronts() { return [].slice.call(card.querySelectorAll('.stack > .front')); }
     function backs() { return [].slice.call(card.querySelectorAll('.stack > .back')); }
     function titleOf(r) { return r.querySelector('.title').textContent; }
@@ -421,7 +428,8 @@
         await settleHidden();
         if (!spread) return 'did not spread';
         // Three cards: two tabs of 38px plus an 8px channel each, instead of two 8px edges.
-        if (h1 - h0 !== 2 * (38 + 8) - 2 * 8) return 'panel ' + h0 + ' -> ' + h1;
+        // Three cards: two tabs of 38px plus an 8px channel each, instead of a pile sticking out 12 + 9 px.
+        if (h1 - h0 !== 2 * (38 + 8) - 21) return 'panel ' + h0 + ' -> ' + h1;
         return folded && h2 === h0 ? true : 'folded ' + folded + ', panel back to ' + h2 + ' (was ' + h0 + ')';
       }],
       ['S4 clicking a card behind brings it to the front, and it stays there on the next snapshot', async function () {
@@ -433,7 +441,7 @@
         target.click();
         await wait(30);
         var now = titleOf(fronts()[0]);
-        var lifted = fronts()[0].classList.contains('raise');
+        var lifted = fronts()[0].getAnimations().length > 0; // rises out of the pile from where its tab was
         emit('snapshot', s);
         await wait(30);
         var kept = titleOf(fronts()[0]);
@@ -446,10 +454,10 @@
         var s = stackOf(3);
         emit('edge', 'top'); emit('snapshot', s);
         await wait(30);
-        emit('snapshot', { mode: 'alert', items: s.items.slice(1) });
+        emit('snapshot', without(s, 's0'));
         await wait(30);
         var next = titleOf(fronts()[0]);
-        emit('snapshot', { mode: 'alert', items: s.items.slice(2) });
+        emit('snapshot', without(without(s, 's0'), 's1'));
         await wait(30);
         var plain = !card.classList.contains('stacked') && !card.querySelector('.stack');
         await settleHidden();
@@ -526,6 +534,52 @@
         if ([].some.call(cards, function (c) { return px(c, 'borderTopLeftRadius') !== cardR; })) out.push('stacked cards have another radius');
         await settleHidden();
         return out.length ? out.join('; ') : true;
+      }],
+      ['S9 a new request lands on top of the pile and the others sink a step, in time order', async function () {
+        var s = stackOf(2);
+        emit('edge', 'top'); emit('snapshot', s);
+        await wait(400);
+        var newest = item('new', { at: Date.now() + 1000 });
+        emit('snapshot', { mode: 'alert', items: s.items.concat([newest]) }); // the hub puts it last; time puts it on top
+        await wait(20);
+        var order = fronts().concat(backs()).map(titleOf).join(',');
+        var landed = fronts()[0].getAnimations().length > 0, sank = backs().every(function (b) { return b.getAnimations().length > 0; });
+        await settleHidden();
+        return order === 'Session new,Session s0,Session s1' && landed && sank ? true : 'order ' + order + ', landed ' + landed + ', sank ' + sank;
+      }],
+      ['S10 the pile shows four cards behind, each strip narrower than the one above; a fifth hides behind them', async function () {
+        emit('edge', 'top'); emit('snapshot', stackOf(6));
+        await settled();
+        var b = backs();
+        var bottoms = b.map(function (x) { return x.getBoundingClientRect().bottom; });
+        var top = fronts()[0].getBoundingClientRect().bottom;
+        var strips = [bottoms[0] - top, bottoms[1] - bottoms[0], bottoms[2] - bottoms[1], bottoms[3] - bottoms[2]].map(Math.round);
+        var widths = b.slice(0, 4).map(function (x) { return x.getBoundingClientRect().width; });
+        var narrowing = widths.every(function (w, i) { return i === 0 || w < widths[i - 1]; });
+        var fifth = getComputedStyle(b[4]).opacity;
+        await settleHidden();
+        return strips.join(',') === '12,9,7,5' && narrowing && fifth === '0' ? true : 'strips ' + strips + ', narrowing ' + narrowing + ', fifth opacity ' + fifth;
+      }],
+      ['S11 a request that lands while you look at an older one still goes on top', async function () {
+        var s = stackOf(3);
+        emit('edge', 'top'); emit('snapshot', s);
+        await wait(30);
+        backs()[1].click(); // s2 to the front
+        await wait(30);
+        emit('snapshot', { mode: 'alert', items: s.items.concat([item('new', { at: Date.now() + 1000 })]) });
+        await wait(30);
+        var res = titleOf(fronts()[0]) === 'Session new' ? true : 'front ' + titleOf(fronts()[0]);
+        await settleHidden();
+        return res;
+      }],
+      ['S12 drawing the same pile again (the 30 s refresh) moves nothing: no card grows or slides into place', async function () {
+        var s = stackOf(3);
+        emit('edge', 'top'); emit('snapshot', s);
+        await settled();
+        emit('snapshot', s);
+        var moving = [].concat.apply([], backs().concat(fronts()).map(function (b) { return b.getAnimations(); }));
+        await settleHidden();
+        return moving.length === 0 ? true : moving.length + ' animations: ' + moving.map(function (a) { return a.transitionProperty || a.animationName || 'settle'; }).join(',');
       }],
     ];
 

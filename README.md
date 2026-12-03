@@ -19,8 +19,9 @@ An unofficial Windows port of [Perch](https://github.com/asafofer/perch), the ma
   allow**. PerchWin only passes Claude Code's rule on: it never changes the permission mode, never adds a folder, and
   never lets a whole shell through (`Bash`, `Bash(*)`). Each rule you keep is written to the log. To take one back,
   remove it from `.claude/settings.local.json` (or the settings file the card named), or use `/permissions` in a terminal.
-- **Several at once.** When more than one session waits on you, the cards stack like cards in a wallet: the one in
-  front is whole and answerable, the others peek out under it. Hover to spread them into tabs and click one to bring it
+- **Several at once.** When more than one session waits on you, the cards pile up like cards in a wallet, newest on
+  top: a new request comes out of the corner and lands on the pile, and the ones under it sink a step. The top card is
+  whole and answerable; up to four more peek out under it, each a little narrower. Hover to spread them into tabs and click one to bring it
   to the front, or press **+N ▾** to lay them all out (up to half the screen; scroll for the rest, a blur at the bottom
   says more is below). The card you are typing in stays in front when another request arrives.
 - **Jump back.** One click opens the session in the Claude app, or its folder in VS Code for a terminal session.

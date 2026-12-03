@@ -215,7 +215,6 @@
   // under it. Hover spreads them into tabs you can click to bring one to the front; "+N ▾" lays them all out, up to
   // half the screen, scrolling past that with a blur that says more is below.
   var frontId = null; // the session you brought to the front (kept across snapshots while it still waits)
-  var raisedId = null; // just brought to the front: plays the lift once
   var fanned = false;
   var expanded = false;
   var fanTimer = 0;
@@ -242,7 +241,6 @@
   function bringToFront(sessionId) {
     if (expanded || sessionId === frontId) return;
     frontId = sessionId;
-    raisedId = sessionId;
     render();
   }
 
@@ -265,38 +263,92 @@
     s.parentNode.classList.toggle('more', expanded && below);
   }
 
-  function renderStack(asks) {
+  // How far each card behind sticks out below the front one, nearest first: each strip narrower than the last, like a
+  // pile of cards seen from above. Deeper than four, a card hides behind the fourth.
+  var PILE = [0, 12, 21, 28, 33];
+  var seenAsks = {}; // the requests already in the pile: anything else just arrived and lands on top
+
+  // Where each card of the stack is now, so the next drawing can move them from there.
+  function stackRects() {
+    var out = { rects: {}, front: null };
+    [].forEach.call(card.querySelectorAll('.stack > .item'), function (e) {
+      out.rects[e.dataset.sid] = e.getBoundingClientRect();
+      if (e.classList.contains('front')) out.front = e.dataset.sid;
+    });
+    return out;
+  }
+
+  function renderStack(asks, before) {
+    // Newest on top: a pile in the order things happened.
+    asks = asks.slice().sort(function (a, b) { return b.at - a.at; });
+    var arrived = asks.filter(function (i) { return !seenAsks[i.ask.id]; });
+    asks.forEach(function (i) { seenAsks[i.ask.id] = true; });
+    if (arrived.length) frontId = arrived[0].sessionId;
     var pick = function (f) { return asks.filter(f)[0]; };
-    // The card you are typing in stays in front, even when a newer request arrives; then the one you brought forward.
+    // The card you are typing in stays in front, even when a newer request lands; then the newest arrival or the one
+    // you brought forward.
     var front = (typing && !expanded && pick(function (i) { return i.ask.id === typing.askId; }))
       || pick(function (i) { return i.sessionId === frontId; }) || asks[0];
     frontId = front.sessionId;
     var ordered = [front].concat(asks.filter(function (i) { return i !== front; }));
     card.classList.add('stacked');
     var wrap = el('div', 'stack-wrap');
-    var stack = el('div', 'stack' + (expanded ? ' expanded' : fanned ? ' fan' : ''));
+    // Drawn in place at once: transitions are for hover, not for a card being drawn again.
+    var stack = el('div', 'stack instant' + (expanded ? ' expanded' : fanned ? ' fan' : ''));
     stack.style.setProperty('--n', ordered.length);
+    stack.style.setProperty('--pile', PILE[Math.min(ordered.length - 1, PILE.length - 1)] + 'px');
     ordered.forEach(function (item, k) {
       var r = row(item, 'alert', k === 0 ? ordered.length - 1 : 0);
       r.classList.add(k === 0 ? 'front' : 'back');
+      r.dataset.sid = item.sessionId;
       r.style.setProperty('--k', k);
-      if (k === 0 && item.sessionId === raisedId) r.classList.add('raise');
+      var depth = Math.min(k, PILE.length - 1);
+      r.style.setProperty('--depth', depth);
+      r.style.setProperty('--peek', PILE[depth] + 'px');
+      if (k >= PILE.length) r.classList.add('buried');
       if (k > 0) {
         r.addEventListener('click', function () { bringToFront(item.sessionId); });
         if (!expanded) r.title = 'Bring to front';
       }
       stack.appendChild(r);
     });
-    raisedId = null;
     wrap.appendChild(stack);
     wrap.appendChild(el('div', 'fade'));
     wrap.addEventListener('mouseenter', function () { clearTimeout(fanTimer); setFan(true); });
     wrap.addEventListener('mouseleave', function () { clearTimeout(fanTimer); fanTimer = setTimeout(function () { setFan(false); }, 200); });
     stack.addEventListener('scroll', updateFade);
     card.appendChild(wrap);
-    // The cards behind are as tall as the front one, so they peek out by the same strip.
+    // The cards behind are as tall as the front one, so each sticks out by its own strip.
     stack.style.setProperty('--front-h', stack.firstChild.offsetHeight + 'px');
+    void stack.offsetHeight;
+    stack.classList.remove('instant');
     updateFade();
+    settle(stack, before);
+  }
+
+  // Moves the cards from where they were to where they are now: the ones a new card lands on sink into the pile, and
+  // one brought forward rises out of it. A card that was not there before comes out of the corner, as the first card
+  // did, and lands on top.
+  function settle(stack, before) {
+    if (!before || !stack.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    var had = Object.keys(before.rects).length;
+    [].forEach.call(stack.children, function (r) {
+      var was = before.rects[r.dataset.sid];
+      // The card that was on top keeps showing what it says while it sinks, then goes blank like the rest of the pile.
+      if (r.dataset.sid === before.front && r.classList.contains('back') && !stack.classList.contains('fan')) {
+        [].forEach.call(r.children, function (c) { c.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: 'ease-in' }); });
+      }
+      var opts = { duration: 320, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)', composite: 'add' };
+      if (was) {
+        var now = r.getBoundingClientRect();
+        var dx = was.left - now.left, dy = was.top - now.top;
+        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) r.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'translate(0, 0)' }], opts);
+      } else if (had && r.classList.contains('front')) {
+        var y = document.body.classList.contains('from-bottom') ? 'calc(100% + 12px)' : 'calc(-100% - 12px)';
+        r.animate([{ transform: 'translate(calc(100% + 12px), ' + y + ') scale(0.9)' }, { transform: 'translate(0, 0)' }],
+          { duration: 380, easing: 'cubic-bezier(0.18, 0.9, 0.24, 1.12)', composite: 'add' });
+      }
+    });
   }
 
   // Plays one of the corner animations from its start.
@@ -340,8 +392,9 @@
       giveBackKeyboard();
     }
     if (snap.mode === 'hidden') {
-      // Next time, a stack starts stacked.
+      // Next time, a stack starts stacked, its newest request on top.
       frontId = null;
+      seenAsks = {};
       fanned = false;
       expanded = false;
       leave();
@@ -352,6 +405,7 @@
     var old = replyBox();
     var caret = old && document.activeElement === old ? [old.selectionStart, old.selectionEnd] : null;
     rebuilding = true;
+    var before = stackRects();
     card.textContent = '';
     card.classList.remove('stacked');
     card.hidden = false;
@@ -385,7 +439,7 @@
     }
     var asks = snap.mode === 'alert' ? snap.items.filter(function (i) { return i.ask && i.status === 'asking'; }) : [];
     if (asks.length >= 2) {
-      renderStack(asks);
+      renderStack(asks, before);
       // What just finished is not waiting on you: it stays out of the stack, below it.
       snap.items.forEach(function (item) { if (asks.indexOf(item) < 0) card.appendChild(row(item, snap.mode)); });
     } else {
@@ -427,7 +481,11 @@
       { sessionId: 'f', title: 'Notes app', folder: 'notes', status: 'asking', text: 'Claude wants to edit export.ts', at: now - 90000, inApp: true, canOpen: true,
         ask: { id: 'r3', kind: 'permission', title: 'Claude wants to edit export.ts', subject: 'src/export.ts', answerable: true, options: [] } },
       { sessionId: 'g', title: 'Blog', folder: 'blog', status: 'asking', text: 'Claude wants to open docs.rs', at: now - 150000, inApp: true, canOpen: true,
-        ask: { id: 'r4', kind: 'permission', title: 'Claude wants to open docs.rs', subject: 'https://docs.rs/tauri', answerable: true, options: [] } }
+        ask: { id: 'r4', kind: 'permission', title: 'Claude wants to open docs.rs', subject: 'https://docs.rs/tauri', answerable: true, options: [] } },
+      { sessionId: 'h', title: 'Spacebar', folder: 'spacebar', status: 'asking', text: 'Claude wants to run a command', at: now - 240000, inApp: true, canOpen: true,
+        ask: { id: 'r5', kind: 'permission', title: 'Claude wants to run a command', subject: 'pnpm wxt build', answerable: true, options: [] } },
+      { sessionId: 'i', title: 'Prep!', folder: 'prep', status: 'asking', text: 'Claude wants to edit page.tsx', at: now - 400000, inApp: true, canOpen: true,
+        ask: { id: 'r6', kind: 'permission', title: 'Claude wants to edit page.tsx', subject: 'app/page.tsx', answerable: true, options: [] } }
     ]) };
     samples.list = { mode: 'list', heading: 'Sessions', items: samples.ask.items.concat(samples.done.items, [{ sessionId: 'd', title: 'Notes app', status: 'working', text: 'Claude Code is working', at: now - 400000, inApp: true, canOpen: true }]) };
     var pick = (location.search.match(/s=(\w+)/) || [])[1] || 'ask';
@@ -445,6 +503,16 @@
     if (/[?&]all=1/.test(location.search)) expanded = true;
     snap = sample;
     render();
+    // Press N for a new request landing on top (for watching the pile, or recording it).
+    var landed = 0;
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'n' || snap.mode === 'hidden') return;
+      landed++;
+      snap = { mode: snap.mode, heading: snap.heading, items: snap.items.concat([{ sessionId: 'n' + landed, title: 'New session ' + landed,
+        folder: 'demo', status: 'asking', text: 'Claude wants to run a command', at: Date.now(), inApp: true, canOpen: true,
+        ask: { id: 'rn' + landed, kind: 'permission', title: 'Claude wants to run a command', subject: 'cargo test', answerable: true, options: [] } }]) };
+      render();
+    });
     document.addEventListener('click', function (ev) {
       // A click that re-drew the card (bringing one to the front) leaves its target detached: not a click outside.
       if (!ev.target.isConnected || card.contains(ev.target)) return;

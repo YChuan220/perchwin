@@ -121,10 +121,10 @@ html, body {
 .card.stacked { background: none; box-shadow: none; padding: 0; overflow: visible; max-height: none; gap: var(--space); }
 .card.stacked .item { background: var(--bg); border-radius: var(--r-card); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); }
 .stack-wrap { position: relative; }
-.stack { position: relative; padding-bottom: calc(min(var(--n) - 1, 2) * var(--space)); }
+/* Collapsed, the stack is a pile: newest on top, each card behind a little narrower and sticking out a little less
+   (12, 9, 7, 5 px), as cards stacked on a table look from above. The page sets --peek and --depth per card. */
+.stack { position: relative; padding-bottom: var(--pile, 0px); }
 .stack > .front { position: relative; z-index: 20; }
-.stack > .front.raise { animation: raise 240ms cubic-bezier(0.2, 0.9, 0.3, 1.1); }
-@keyframes raise { from { transform: translateY(12px) scale(0.95); } to { transform: none; } }
 .stack > .back {
   position: absolute;
   left: 0;
@@ -134,14 +134,19 @@ html, body {
   overflow: hidden;
   z-index: calc(19 - var(--k));
   transform-origin: bottom center;
-  transform: translateY(calc(min(var(--k), 3) * var(--space))) scale(calc(1 - min(var(--k), 3) * 0.05));
-  opacity: clamp(0, calc(1.5 - var(--k) * 0.5), 1);
+  transform: translateY(var(--peek, 0px)) scale(calc(1 - var(--depth, 1) * 0.035));
   transition: transform 220ms cubic-bezier(0.2, 0.9, 0.3, 1), height 220ms cubic-bezier(0.2, 0.9, 0.3, 1), opacity 160ms;
   cursor: pointer;
 }
 /* Behind the front card, a card is something to click, not something to answer. */
+.stack.instant > .back { transition: none; }
 .stack:not(.expanded) > .back * { pointer-events: none; }
-.stack:not(.fan):not(.expanded) > .back > * { visibility: hidden; }
+.stack:not(.fan):not(.expanded) > .back > * { opacity: 0; }
+.stack:not(.fan):not(.expanded) > .back.buried { opacity: 0; }
+/* In the pile, nearer cards are a shade lighter, so each strip reads as its own card under the shadow of the one above. */
+.card.stacked .stack:not(.fan):not(.expanded) > .back {
+  background: rgb(calc(44 - var(--depth, 1) * 5) calc(44 - var(--depth, 1) * 5) calc(50 - var(--depth, 1) * 5));
+}
 /* Tabs: a card's title row (its padding, a line, its padding), one channel apart. */
 .stack.fan { padding-bottom: calc((var(--n) - 1) * (38px + var(--space))); }
 .stack.fan > .back {
@@ -186,7 +191,7 @@ html, body {
 }
 .stack-wrap.more .fade { opacity: 1; }
 button.b.more { padding: 2px 8px; font-size: 11.5px; color: var(--muted); flex: none; }
-@media (prefers-reduced-motion: reduce) { .stack > .back, .stack > .front.raise { transition: none; animation: none; } }
+@media (prefers-reduced-motion: reduce) { .stack > .back { transition: none; } }
 .item.link:hover { background: var(--row-hover); }
 
 .top { display: flex; align-items: center; gap: 8px; min-width: 0; }
