@@ -41,6 +41,9 @@
 | 2026-12-03 | 移除「+N ▾ 全部展開」；最上面那張只顯示「+N」數量 | 使用者要求；打開那疊並捲動已經能看全部 |
 | 2026-12-03 | 新卡片疊上來時：新卡片不透明、從上方 10px 落下，只有它的文字淡入；原本最上面那張保持原來的高度，文字淡出、再縮進那疊 | 截圖發現按鈕被切到：舊卡片一變成後面的卡片就改成新卡片的高度，按鈕列被截掉；從角落滑入時右側按鈕也會被面板邊緣切掉；整張淡入則會讓新舊兩張的文字疊在一起 |
 | 2026-12-03 | Rust `resize` 的高度上限從 640 提高到 2000（只防異常值），實際高度由頁面依螢幕大小限制 | 4K、150% 下螢幕一半就超過 640 |
+| 2026-12-06 | 安全發佈第一步（免費）：每個 tag 產生 SHA256SUMS.txt，並用 `actions/attest-build-provenance` 簽建置來源證明；Release 與 README 說明如何用 `gh attestation verify` 與 Get-FileHash 驗證 | 簽章之前，先讓任何人都能確認安裝檔是這個 repo 的 Actions 從原始碼編出來的；免費 |
+| 2026-12-06 | winget 套件 ID `YChuan220.PerchWin`：第一版用 `wingetcreate new` 手動送；之後每個 tag 由 `winget` job 自動 `wingetcreate update --submit`（需要 `WINGET_TOKEN` secret，沒有或尚未上架時略過、不讓建置失敗） | 免費的正式安裝管道；winget-pkgs 新套件必須先經過一次人工送審 |
+| 2026-12-06 | 程式碼簽章先申請 SignPath Foundation（免費，發行者顯示為 SignPath Foundation，每次發佈需人工核准）；被拒就改買 Certum 開源憑證（約 €49／年）。Azure Artifact Signing 個人只開放美加，不採用；Microsoft Store 先不做 | 使用者選擇先試免費方案。README 已放簽章政策（申請中）與隱私聲明，申請清單與草稿在 docs/DISTRIBUTION.md |
 
 ## 目前版本狀態
 
@@ -105,6 +108,8 @@
 - v0.2.0 在 Windows 編譯與自動 Release
 - `claude://` 能否叫出 MSIX 版 Claude app
 - 新版 Claude app 的 Code session 清單位置
+- 安全發佈：開啟 GitHub 兩步驟驗證 → 申請 SignPath → 手動送 winget 第一版 → 建 `WINGET_TOKEN` secret（步驟見 docs/DISTRIBUTION.md）
+- 待實測：winget-pkgs 是否接受未簽章安裝檔、用 winget 安裝是否不會跳 SmartScreen
 
 ## 下一步
 

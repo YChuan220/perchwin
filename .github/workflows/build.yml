@@ -1,6 +1,8 @@
 name: build
 
-# Every push builds and tests. A version tag (v0.2.0) also publishes a GitHub Release with the installer attached.
+# Every push builds and tests. A version tag (v0.2.0) also publishes a GitHub Release with the installer attached, its
+# SHA-256 sum and a signed build provenance attestation (who built it, from which commit), then sends the new version to
+# winget. See docs/DISTRIBUTION.md.
 on:
   push:
     branches: ["**"]
@@ -23,6 +25,8 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write # to publish the release on a tag
+      id-token: write # to sign the build provenance attestation
+      attestations: write # to store it with the repository
     steps:
       - uses: actions/checkout@v4
 
@@ -52,19 +56,75 @@ jobs:
             target/release/perchwin.exe
           if-no-files-found: error
 
+      - name: SHA-256 sum of the installer
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          Get-ChildItem target/release/bundle/nsis/*.exe | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content -Encoding ascii target/release/bundle/nsis/SHA256SUMS.txt
+          Get-Content target/release/bundle/nsis/SHA256SUMS.txt
+
+      # A signed statement, kept by GitHub, that this installer was built here by this workflow from this commit.
+      # Anyone can check it: gh attestation verify <installer> --repo YChuan220/perchwin
+      - name: Attest the installer's build provenance
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: target/release/bundle/nsis/*.exe
+
       - name: Publish the release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           name: PerchWin ${{ github.ref_name }}
-          files: target/release/bundle/nsis/*.exe
+          files: |
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/nsis/SHA256SUMS.txt
           generate_release_notes: true
           body: |
             ## Install
 
-            1. Download **`PerchWin_<version>_x64-setup.exe`** under Assets below and run it. It installs for you only, no admin needed.
-               Windows may say *"Windows protected your PC"*: the installer is not code-signed yet. Choose **More info → Run anyway**.
-            2. Right-click PerchWin's tray icon and turn on **Live status for Claude Code**.
-            3. Restart the Claude app and start a **local** session in its Code tab.
+            ```powershell
+            winget install YChuan220.PerchWin
+            ```
 
-            PerchWin uses no tokens: it only listens to Claude Code's hooks and reads files on your PC.
+            Or download **`PerchWin_<version>_x64-setup.exe`** under Assets below and run it. It installs for you only, no admin needed.
+            The installer is not code-signed yet, so Windows may say *"Windows protected your PC"*: choose **More info → Run anyway**.
+            (winget may not list this version for a day or two, until its pull request to winget-pkgs is merged.)
+
+            Then right-click PerchWin's tray icon and turn on **Live status for Claude Code**, restart the Claude app, and start a
+            **local** session in its Code tab.
+
+            ## Check that this installer is the one built here
+
+            It was built by this repository's GitHub Actions from the tagged commit, and GitHub signed a record of that:
+
+            ```powershell
+            gh attestation verify PerchWin_<version>_x64-setup.exe --repo YChuan220/perchwin
+            ```
+
+            Or compare its SHA-256 with `SHA256SUMS.txt`: `(Get-FileHash PerchWin_<version>_x64-setup.exe).Hash`
+
+            PerchWin uses no tokens and sends nothing anywhere: it only listens to Claude Code's hooks and reads files on your PC.
+
+  winget:
+    name: Send the new version to winget
+    needs: windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    steps:
+      # Needs a WINGET_TOKEN secret (a classic token with the public_repo scope) and the package already in winget-pkgs:
+      # the first version goes in by hand (docs/DISTRIBUTION.md). Without either, this step says so and does nothing.
+      - name: Update YChuan220.PerchWin in winget-pkgs
+        shell: pwsh
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if (-not $env:WINGET_TOKEN) { Write-Output "No WINGET_TOKEN secret: winget not updated."; exit 0 }
+          $listed = (Invoke-WebRequest -SkipHttpErrorCheck "https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/y/YChuan220/PerchWin").StatusCode -eq 200
+          if (-not $listed) { Write-Output "YChuan220.PerchWin is not in winget-pkgs yet: submit the first version by hand."; exit 0 }
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          $url = "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/PerchWin_${version}_x64-setup.exe"
+          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
+          ./wingetcreate.exe update YChuan220.PerchWin --version $version --urls $url --submit --token $env:WINGET_TOKEN

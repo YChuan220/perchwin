@@ -37,15 +37,33 @@ answer where it is asked.
 
 ## Install
 
-1. Download `PerchWin_x.y.z_x64-setup.exe` from the [latest release](../../releases/latest) and run it. It installs for
-   you only, with no admin rights. The installer is not code-signed yet, so Windows may say "Windows protected your
-   PC": choose More info → Run anyway.
+1. Install with [winget](https://learn.microsoft.com/windows/package-manager/winget/):
+
+   ```powershell
+   winget install YChuan220.PerchWin
+   ```
+
+   Or download `PerchWin_x.y.z_x64-setup.exe` from the [latest release](../../releases/latest) and run it. Either way it
+   installs for you only, with no admin rights. The installer is not code-signed yet (see
+   [Code signing](#code-signing-policy)), so Windows may say "Windows protected your PC": choose More info → Run anyway.
+   To check that a download is the one built here, see [Checking a download](#checking-a-download).
 2. Right-click the tray icon and turn on **Live status for Claude Code**. This adds PerchWin's hook entries to
    `%USERPROFILE%\.claude\settings.json` (your file is backed up once as `settings.json.before-perchwin`). Turning it off
    removes only PerchWin's entries.
 3. Start a **local** session in the Claude app's Code tab. Cloud sessions run elsewhere, so their hooks cannot reach your PC.
 
 PerchWin uses no tokens: it only listens to hooks and reads files on your PC. It never calls a model.
+
+### Checking a download
+
+Every installer is built by this repository's GitHub Actions from a tagged commit, and GitHub keeps a signed record of
+that (a build provenance attestation). With the [GitHub CLI](https://cli.github.com):
+
+```powershell
+gh attestation verify PerchWin_0.4.0_x64-setup.exe --repo YChuan220/perchwin
+```
+
+Each release also lists the installer's SHA-256 in `SHA256SUMS.txt`; compare it with `(Get-FileHash <installer>).Hash`.
 
 ## How it works
 
@@ -76,7 +94,9 @@ git tag v0.4.0
 git push origin v0.4.0
 ```
 
-GitHub Actions builds the installer and publishes it as a release. A tag that does not match the version stops the build.
+GitHub Actions builds the installer and publishes it as a release, with its SHA-256 sum and build provenance attestation,
+then sends the new version to winget. A tag that does not match the version stops the build. Details, and the one-time
+winget and code signing setup: [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md).
 
 ## Build from source
 
@@ -94,6 +114,26 @@ cargo tauri build    # the installer, in target\release\bundle\nsis
 
 From Perch, still to come: replies, the list of sessions from transcripts (not just
 hooks), Codex / OpenCode / Cursor, keyboard answers, and multi-question cards. See `core/src/lib.rs` for how the code maps to Perch's.
+
+## Code signing policy
+
+PerchWin has applied for free code signing for open source projects from [SignPath Foundation](https://signpath.org).
+Until that is in place, releases are not code-signed; their build provenance can be checked as described above.
+
+Once signing is in place, it works like this:
+
+- Only files built by this repository's GitHub Actions from a tagged commit are signed, and only this project's own
+  files (`perchwin.exe` and its installer).
+- Every signing is approved by hand by the maintainer.
+- Committers, reviewers and approvers: [YChuan220](https://github.com/YChuan220), the sole maintainer. Every account
+  that can change the code or approve a signing uses two-factor authentication.
+
+## Privacy
+
+This program will not transfer any information to other networked systems unless specifically requested by the user or
+the person installing or operating it. It listens to Claude Code's hooks on a named pipe on this PC (connections from other
+machines are refused), reads Claude's session files on this PC, and writes a log and its settings under `%LOCALAPPDATA%\PerchWin`.
+It opens a link (into the Claude app) or a folder (in VS Code) only when you click Jump back.
 
 ## License
 
